@@ -112,11 +112,39 @@ bool runGuarded(void (*body)(void*), void* arg) {
     return false;
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// v1.0.9: SALDO ASLI GAME = UserDataManager::getGlobalInfo(19 Koin / 20 Kristal / 21 Koin Goblin).
+// Itu persis yang dibaca label Koin/Kristal di layar (UpdateCoinLabel/UpdateCrystalLabel) dan yang diubah
+// IncreaseCoin/IncreaseCrystal/IncreaseGoblinCoin. Versi lama membaca LevelManager::getCoin()/getCrystal(),
+// yaitu perolehan DI DALAM level (nilai float dikali pengganda, dibaca sebagai int) -> selalu 0 di luar level.
+// Akibatnya hadiah masuk ke memori tetapi verifikasi selalu "tidak cocok", dicoba ulang berkali-kali, dan
+// angka di layar tidak ikut berubah. Sekarang membaca sumber yang sama dengan layar, dan memberi tahu UI.
+// ---------------------------------------------------------------------------------------------
+using GetGlobalInfoFn = int (*)(void*, int);
+using PostNotificationFn = void (*)(void*, const char*);
+using SharedNotificationCenterFn = void* (*)();
+constexpr int kGlobalCoins = 19;
+constexpr int kGlobalCrystals = 20;
+constexpr int kGlobalGoblin = 21;
+constexpr int kSourcePromo = 19;  // DataSourcesType yang dipakai game asli untuk hadiah kode promo
+
+// Memberi tahu seluruh UI game (bar Koin/Kristal, Toko, dll.) agar menyegarkan angkanya. Harus di thread GL.
+// Game asli melakukan hal yang sama setelah memberi hadiah (UIMallLayer::onHttpResponse -> "DHOnBank").
+void notifyWalletChanged(void* game) {
+    SharedNotificationCenterFn shared = reinterpret_cast<SharedNotificationCenterFn>(
+            symbol(game, "_ZN7cocos2d20CCNotificationCenter24sharedNotificationCenterEv"));
+    PostNotificationFn post = reinterpret_cast<PostNotificationFn>(
+            symbol(game, "_ZN7cocos2d20CCNotificationCenter16postNotificationEPKc"));
+    if (!shared || !post) return;
+    void* center = shared();
+    if (!center) return;
+    post(center, "DHOnBank");
+}
+
 struct WalletRead {
-    void* manager;
-    GetIntValue getCoins;
-    GetIntValue getCrystals;
-    GetIntValue getGoblin;
+    GetUserDataManager getUdm;
+    GetGlobalInfoFn getInfo;
     BalanceLifeStatus balanceLife;
     GetLifeMax getLifeMax;
     int coins;
@@ -129,9 +157,12 @@ struct WalletRead {
 
 void readWalletBody(void* raw) {
     WalletRead* w = static_cast<WalletRead*>(raw);
-    w->coins = w->getCoins(w->manager);
-    w->crystals = w->getCrystals(w->manager);
-    w->goblin = w->getGoblin(w->manager);
+    w->coins = w->crystals = w->goblin = -1;
+    void* udm = w->getUdm();
+    if (!udm) return;
+    w->coins = w->getInfo(udm, kGlobalCoins);
+    w->crystals = w->getInfo(udm, kGlobalCrystals);
+    w->goblin = w->getInfo(udm, kGlobalGoblin);
     w->life = 0;
     w->secondsToNextLife = 0;
     w->balanceLife(&w->life, &w->secondsToNextLife);
@@ -143,21 +174,15 @@ bool readWalletGuarded(WalletRead* w) {
     return runGuarded(readWalletBody, w);
 }
 
-struct EconomyRead {
-    void* manager;
-    GetIntValue getCoins;
-    GetIntValue getCrystals;
-    GetIntValue getGoblin;
-    int coins;
-    int crystals;
-    int goblin;
-};
-
-void readEconomyBody(void* raw) {
-    EconomyRead* e = static_cast<EconomyRead*>(raw);
-    e->coins = e->getCoins ? e->getCoins(e->manager) : -1;
-    e->crystals = e->getCrystals ? e->getCrystals(e->manager) : -1;
-    e->goblin = e->getGoblin ? e->getGoblin(e->manager) : -1;
+// v1.0.9: mengisi penunjuk fungsi untuk membaca saldo asli game. false bila simbol tidak ada (libgame.so lain).
+bool prepareWalletRead(void* game, WalletRead* w) {
+    w->getUdm = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
+    w->getInfo = reinterpret_cast<GetGlobalInfoFn>(symbol(game, "_ZN15UserDataManager13getGlobalInfoE12UserDataType"));
+    w->balanceLife = reinterpret_cast<BalanceLifeStatus>(symbol(game, "_Z17BalanceLifeStatusPiS_"));
+    w->getLifeMax = reinterpret_cast<GetLifeMax>(symbol(game, "_Z7LifeMaxv"));
+    w->coins = w->crystals = w->goblin = -1;
+    w->life = w->secondsToNextLife = w->lifeMax = 0;
+    return w->getUdm && w->getInfo && w->balanceLife && w->getLifeMax;
 }
 
 bool protectCode(void* address, size_t length, int protection) {
@@ -416,60 +441,38 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_applyEconomyNative(
     void* game = loadGameLibrary();
     if (!game) return result(env, "GAME_LIBRARY_NOT_LOADED");
 
-    const bool needLevelManager = targetCoins >= 0 || targetCrystals >= 0 || targetGoblinCoins >= 0;
-    GetLevelManager getManager = needLevelManager
-            ? reinterpret_cast<GetLevelManager>(symbol(game, "_ZN12LevelManager11getInstanceEv")) : nullptr;
-    GetIntValue getCoins = targetCoins >= 0
-            ? reinterpret_cast<GetIntValue>(symbol(game, "_ZN12LevelManager7getCoinEv")) : nullptr;
-    GetIntValue getCrystals = targetCrystals >= 0
-            ? reinterpret_cast<GetIntValue>(symbol(game, "_ZN12LevelManager10getCrystalEv")) : nullptr;
-    GetIntValue getGoblinCoins = targetGoblinCoins >= 0
-            ? reinterpret_cast<GetIntValue>(symbol(game, "_ZN12LevelManager13getGoblinCoinEv")) : nullptr;
-    AdjustWithSourceAndFlag increaseCoins = targetCoins >= 0
-            ? reinterpret_cast<AdjustWithSourceAndFlag>(symbol(game, "_Z12IncreaseCoini15DataSourcesTypeb")) : nullptr;
-    AdjustWithSource decreaseCoins = targetCoins >= 0
-            ? reinterpret_cast<AdjustWithSource>(symbol(game, "_Z12DecreaseCoini15DataSourcesType")) : nullptr;
-    AdjustWithSourceAndFlag increaseCrystals = targetCrystals >= 0
-            ? reinterpret_cast<AdjustWithSourceAndFlag>(symbol(game, "_Z15IncreaseCrystali15DataSourcesTypeb")) : nullptr;
-    AdjustWithSource decreaseCrystals = targetCrystals >= 0
-            ? reinterpret_cast<AdjustWithSource>(symbol(game, "_Z15DecreaseCrystali15DataSourcesType")) : nullptr;
+    const bool needWallet = targetCoins >= 0 || targetCrystals >= 0 || targetGoblinCoins >= 0;
+    AdjustWithSourceAndFlag increaseCoins = reinterpret_cast<AdjustWithSourceAndFlag>(symbol(game, "_Z12IncreaseCoini15DataSourcesTypeb"));
+    AdjustWithSource decreaseCoins = reinterpret_cast<AdjustWithSource>(symbol(game, "_Z12DecreaseCoini15DataSourcesType"));
+    AdjustWithSourceAndFlag increaseCrystals = reinterpret_cast<AdjustWithSourceAndFlag>(symbol(game, "_Z15IncreaseCrystali15DataSourcesTypeb"));
+    AdjustWithSource decreaseCrystals = reinterpret_cast<AdjustWithSource>(symbol(game, "_Z15DecreaseCrystali15DataSourcesType"));
     using AdjustWithFlag = void (*)(int, bool);
     using AdjustSimple = void (*)(int);
-    AdjustWithFlag increaseGoblin = targetGoblinCoins >= 0
-            ? reinterpret_cast<AdjustWithFlag>(symbol(game, "_Z18IncreaseGoblinCoinib")) : nullptr;
-    AdjustSimple decreaseGoblin = targetGoblinCoins >= 0
-            ? reinterpret_cast<AdjustSimple>(symbol(game, "_Z18DecreaseGoblinCoini")) : nullptr;
-    GetUserDataManager getUserDataManager = targetEventEyes >= 0
-            ? reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv")) : nullptr;
-    using GetGlobalInfo = int (*)(void*, int);
+    AdjustWithFlag increaseGoblin = reinterpret_cast<AdjustWithFlag>(symbol(game, "_Z18IncreaseGoblinCoinib"));
+    AdjustSimple decreaseGoblin = reinterpret_cast<AdjustSimple>(symbol(game, "_Z18DecreaseGoblinCoini"));
+    GetUserDataManager getUserDataManager = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
     using SetGlobalInfo = void (*)(void*, int, int);
-    GetGlobalInfo getGlobalInfo = targetEventEyes >= 0
-            ? reinterpret_cast<GetGlobalInfo>(symbol(game, "_ZN15UserDataManager13getGlobalInfoE12UserDataType")) : nullptr;
-    SetGlobalInfo setGlobalInfo = targetEventEyes >= 0
-            ? reinterpret_cast<SetGlobalInfo>(symbol(game, "_ZN15UserDataManager13setGlobalInfoE12UserDataTypei")) : nullptr;
+    GetGlobalInfoFn getGlobalInfo = reinterpret_cast<GetGlobalInfoFn>(symbol(game, "_ZN15UserDataManager13getGlobalInfoE12UserDataType"));
+    SetGlobalInfo setGlobalInfo = reinterpret_cast<SetGlobalInfo>(symbol(game, "_ZN15UserDataManager13setGlobalInfoE12UserDataTypei"));
 
-    if ((needLevelManager && !getManager) ||
-        (targetCoins >= 0 && (!getCoins || !increaseCoins || !decreaseCoins)) ||
-        (targetCrystals >= 0 && (!getCrystals || !increaseCrystals || !decreaseCrystals)) ||
+    if (!getUserDataManager || !getGlobalInfo ||
+        (targetCoins >= 0 && (!increaseCoins || !decreaseCoins)) ||
+        (targetCrystals >= 0 && (!increaseCrystals || !decreaseCrystals)) ||
         (targetGoblinCoins >= 0 && (!increaseGoblin || !decreaseGoblin)) ||
-        (targetEventEyes >= 0 && (!getUserDataManager || !getGlobalInfo || !setGlobalInfo))) {
+        (targetEventEyes >= 0 && !setGlobalInfo)) {
         return result(env, "GAME_SYMBOL_MISSING|unsupported_libgame_build");
     }
-    void* manager = needLevelManager ? getManager() : nullptr;
-    if (needLevelManager && !manager) return result(env, "GAME_STATE_NOT_READY");
 
-    EconomyRead econBefore = {manager, getCoins, getCrystals, getGoblinCoins, -1, -1, -1};
-    if (needLevelManager && !runGuarded(readEconomyBody, &econBefore)) {
+    WalletRead before{};
+    if (!prepareWalletRead(game, &before)) return result(env, "GAME_SYMBOL_MISSING|unsupported_libgame_build");
+    if (needWallet && !runGuarded(readWalletBody, &before)) {
         return result(env, "GAME_STATE_NOT_READY|economy_read_faulted");
     }
-    const int beforeCoins = targetCoins >= 0 ? econBefore.coins : -1;
-    const int beforeCrystals = targetCrystals >= 0 ? econBefore.crystals : -1;
-    const int beforeGoblin = targetGoblinCoins >= 0 ? econBefore.goblin : -1;
-    void* userDataManager = targetEventEyes >= 0 ? getUserDataManager() : nullptr;
-    if (targetEventEyes >= 0 && !userDataManager) return result(env, "USER_DATA_MANAGER_NOT_READY");
+    void* userDataManager = getUserDataManager();
+    if (!userDataManager) return result(env, "USER_DATA_MANAGER_NOT_READY");
     const int beforeEventEyes = targetEventEyes >= 0 ? getGlobalInfo(userDataManager, 0x85) : -1;
-    if ((targetCoins >= 0 && beforeCoins < 0) || (targetCrystals >= 0 && beforeCrystals < 0) ||
-        (targetGoblinCoins >= 0 && beforeGoblin < 0) || (targetEventEyes >= 0 && beforeEventEyes < 0)) {
+    if ((targetCoins >= 0 && before.coins < 0) || (targetCrystals >= 0 && before.crystals < 0) ||
+        (targetGoblinCoins >= 0 && before.goblin < 0) || (targetEventEyes >= 0 && beforeEventEyes < 0)) {
         return result(env, "INVALID_NATIVE_BALANCE");
     }
 
@@ -477,36 +480,37 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_applyEconomyNative(
     const int wantedCrystals = static_cast<int>(targetCrystals);
     const int wantedGoblin = static_cast<int>(targetGoblinCoins);
     const int wantedEventEyes = static_cast<int>(targetEventEyes);
-    const bool coinsOk = targetCoins < 0 || (wantedCoins >= beforeCoins
-            ? (increaseCoins(wantedCoins - beforeCoins, 0, true), true)
-            : decreaseCoins(beforeCoins - wantedCoins, 0));
-    const bool crystalsOk = targetCrystals < 0 || (wantedCrystals >= beforeCrystals
-            ? (increaseCrystals(wantedCrystals - beforeCrystals, 0, true), true)
-            : decreaseCrystals(beforeCrystals - wantedCrystals, 0));
-    bool goblinOk = true;
+    bool coinsOk = true, crystalsOk = true;
+    if (targetCoins >= 0) {
+        if (wantedCoins >= before.coins) increaseCoins(wantedCoins - before.coins, 0, true);
+        else coinsOk = decreaseCoins(before.coins - wantedCoins, 0);
+    }
+    if (targetCrystals >= 0) {
+        if (wantedCrystals >= before.crystals) increaseCrystals(wantedCrystals - before.crystals, 0, true);
+        else crystalsOk = decreaseCrystals(before.crystals - wantedCrystals, 0);
+    }
     if (targetGoblinCoins >= 0) {
-        if (wantedGoblin >= beforeGoblin) increaseGoblin(wantedGoblin - beforeGoblin, true);
-        else decreaseGoblin(beforeGoblin - wantedGoblin);
+        if (wantedGoblin >= before.goblin) increaseGoblin(wantedGoblin - before.goblin, true);
+        else decreaseGoblin(before.goblin - wantedGoblin);
     }
     if (targetEventEyes >= 0 && beforeEventEyes != wantedEventEyes) {
         setGlobalInfo(userDataManager, 0x85, wantedEventEyes);
     }
 
-    EconomyRead econAfter = {manager, getCoins, getCrystals, getGoblinCoins, -1, -1, -1};
-    if (needLevelManager) runGuarded(readEconomyBody, &econAfter);
-    const int afterCoins = targetCoins >= 0 ? econAfter.coins : -1;
-    const int afterCrystals = targetCrystals >= 0 ? econAfter.crystals : -1;
-    const int afterGoblin = targetGoblinCoins >= 0 ? econAfter.goblin : -1;
+    WalletRead after{};
+    prepareWalletRead(game, &after);
+    if (needWallet) runGuarded(readWalletBody, &after);
     const int afterEventEyes = targetEventEyes >= 0 ? getGlobalInfo(userDataManager, 0x85) : -1;
-    const bool verified = coinsOk && crystalsOk && goblinOk &&
-            (targetCoins < 0 || afterCoins == wantedCoins) &&
-            (targetCrystals < 0 || afterCrystals == wantedCrystals) &&
-            (targetGoblinCoins < 0 || afterGoblin == wantedGoblin) &&
+    const bool verified = coinsOk && crystalsOk &&
+            (targetCoins < 0 || after.coins == wantedCoins) &&
+            (targetCrystals < 0 || after.crystals == wantedCrystals) &&
+            (targetGoblinCoins < 0 || after.goblin == wantedGoblin) &&
             (targetEventEyes < 0 || afterEventEyes == wantedEventEyes);
+    notifyWalletChanged(game);
     char message[240];
     snprintf(message, sizeof(message), "%s|coins=%d/%d|crystals=%d/%d|goblin=%d/%d|event_eyes=%d/%d",
-             verified ? "OK" : "APPLY_MISMATCH", afterCoins, wantedCoins,
-             afterCrystals, wantedCrystals, afterGoblin, wantedGoblin, afterEventEyes, wantedEventEyes);
+             verified ? "OK" : "APPLY_MISMATCH", after.coins, wantedCoins,
+             after.crystals, wantedCrystals, after.goblin, wantedGoblin, afterEventEyes, wantedEventEyes);
     return result(env, message);
 }
 
@@ -603,28 +607,17 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_applyWalletTargetsNative(
     void* game = loadGameLibrary();
     if (!game) return result(env, "GAME_LIBRARY_NOT_LOADED");
 
-    GetLevelManager getManager = reinterpret_cast<GetLevelManager>(symbol(game, "_ZN12LevelManager11getInstanceEv"));
-    GetIntValue getCoins = reinterpret_cast<GetIntValue>(symbol(game, "_ZN12LevelManager7getCoinEv"));
-    GetIntValue getCrystals = reinterpret_cast<GetIntValue>(symbol(game, "_ZN12LevelManager10getCrystalEv"));
-    GetIntValue getGoblin = reinterpret_cast<GetIntValue>(symbol(game, "_ZN12LevelManager13getGoblinCoinEv"));
     AdjustWithSourceAndFlag increaseCoins = reinterpret_cast<AdjustWithSourceAndFlag>(symbol(game, "_Z12IncreaseCoini15DataSourcesTypeb"));
     AdjustWithSourceAndFlag increaseCrystals = reinterpret_cast<AdjustWithSourceAndFlag>(symbol(game, "_Z15IncreaseCrystali15DataSourcesTypeb"));
     using IncreaseGoblin = void (*)(int, bool);
     IncreaseGoblin increaseGoblin = reinterpret_cast<IncreaseGoblin>(symbol(game, "_Z18IncreaseGoblinCoinib"));
     IncreaseLife increaseLife = reinterpret_cast<IncreaseLife>(symbol(game, "_Z12IncreaseLifeib"));
-    BalanceLifeStatus balanceLife = reinterpret_cast<BalanceLifeStatus>(symbol(game, "_Z17BalanceLifeStatusPiS_"));
-    GetLifeMax getLifeMax = reinterpret_cast<GetLifeMax>(symbol(game, "_Z7LifeMaxv"));
 
-    if (!getManager || !getCoins || !getCrystals || !getGoblin || !increaseCoins ||
-        !increaseCrystals || !increaseGoblin || !increaseLife || !balanceLife || !getLifeMax) {
+    WalletRead before{};
+    if (!prepareWalletRead(game, &before) || !increaseCoins || !increaseCrystals || !increaseGoblin || !increaseLife) {
         return result(env, "GAME_SYMBOL_MISSING|mail_reward_bridge_unavailable");
     }
-    void* manager = getManager();
-    if (!manager) return result(env, "GAME_STATE_NOT_READY");
-
-    WalletRead before = {manager, getCoins, getCrystals, getGoblin, balanceLife, getLifeMax,
-                         0, 0, 0, 0, 0, 0};
-    if (!readWalletGuarded(&before)) return result(env, "GAME_STATE_NOT_READY|wallet_read_faulted");
+    if (!runGuarded(readWalletBody, &before)) return result(env, "GAME_STATE_NOT_READY|wallet_read_faulted");
     const int beforeCoins = before.coins;
     const int beforeCrystals = before.crystals;
     const int beforeGoblin = before.goblin;
@@ -636,27 +629,25 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_applyWalletTargetsNative(
     }
 
     // Targets are monotonic: a retry never deducts a balance or applies the same
-    // letter twice. The Java journal stores targets before this function is called.
-    if (beforeCoins < targetCoins) increaseCoins(targetCoins - beforeCoins, 0, true);
-    if (beforeCrystals < targetCrystals) increaseCrystals(targetCrystals - beforeCrystals, 0, true);
+    // reward twice. The Java journal stores targets before this function is called.
+    // v1.0.9: source = kSourcePromo (19), nilai yang sama dipakai game asli untuk hadiah kode promo.
+    if (beforeCoins < targetCoins) increaseCoins(targetCoins - beforeCoins, kSourcePromo, true);
+    if (beforeCrystals < targetCrystals) increaseCrystals(targetCrystals - beforeCrystals, kSourcePromo, true);
     if (beforeGoblin < targetGoblinCoins) increaseGoblin(targetGoblinCoins - beforeGoblin, true);
     const int safeLifeTarget = targetLife > lifeMax ? lifeMax : targetLife;
     if (beforeLife < safeLifeTarget) increaseLife(safeLifeTarget - beforeLife, true);
 
-    WalletRead after = {manager, getCoins, getCrystals, getGoblin, balanceLife, getLifeMax,
-                        0, 0, 0, 0, 0, 0};
-    if (!readWalletGuarded(&after)) return result(env, "APPLY_MISMATCH|wallet_reread_faulted");
-    const int afterCoins = after.coins;
-    const int afterCrystals = after.crystals;
-    const int afterGoblin = after.goblin;
-    const int afterLife = after.life;
-    const int afterLifeMax = after.lifeMax;
-    const bool ok = afterCoins >= targetCoins && afterCrystals >= targetCrystals &&
-        afterGoblin >= targetGoblinCoins && afterLife >= safeLifeTarget &&
-        afterLife <= afterLifeMax && afterLifeMax > 0 && afterLifeMax <= 24;
+    WalletRead after{};
+    prepareWalletRead(game, &after);
+    if (!runGuarded(readWalletBody, &after)) return result(env, "APPLY_MISMATCH|wallet_reread_faulted");
+    // Segarkan label Koin/Kristal/Daging di layar yang sedang terbuka.
+    notifyWalletChanged(game);
+    const bool ok = after.coins >= targetCoins && after.crystals >= targetCrystals &&
+        after.goblin >= targetGoblinCoins && after.life >= safeLifeTarget &&
+        after.life <= after.lifeMax && after.lifeMax > 0 && after.lifeMax <= 24;
     char text[240];
     snprintf(text, sizeof(text), "%s|coins=%d|dm=%d|goblin=%d|life=%d/%d",
-        ok ? "OK" : "APPLY_MISMATCH", afterCoins, afterCrystals, afterGoblin, afterLife, afterLifeMax);
+        ok ? "OK" : "APPLY_MISMATCH", after.coins, after.crystals, after.goblin, after.life, after.lifeMax);
     return result(env, text);
 }
 
@@ -664,21 +655,11 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_destian_dtp_NativeGameRuntimeBridge_getWalletNative(JNIEnv* env, jclass) {
     void* game = loadGameLibrary();
     if (!game) return result(env, "GAME_LIBRARY_NOT_LOADED");
-    GetLevelManager getManager = reinterpret_cast<GetLevelManager>(symbol(game, "_ZN12LevelManager11getInstanceEv"));
-    GetIntValue getCoins = reinterpret_cast<GetIntValue>(symbol(game, "_ZN12LevelManager7getCoinEv"));
-    GetIntValue getCrystals = reinterpret_cast<GetIntValue>(symbol(game, "_ZN12LevelManager10getCrystalEv"));
-    GetIntValue getGoblin = reinterpret_cast<GetIntValue>(symbol(game, "_ZN12LevelManager13getGoblinCoinEv"));
-    BalanceLifeStatus balanceLife = reinterpret_cast<BalanceLifeStatus>(symbol(game, "_Z17BalanceLifeStatusPiS_"));
-    GetLifeMax getLifeMax = reinterpret_cast<GetLifeMax>(symbol(game, "_Z7LifeMaxv"));
-    if (!getManager || !getCoins || !getCrystals || !getGoblin || !balanceLife || !getLifeMax)
-        return result(env, "GAME_SYMBOL_MISSING");
-    void* manager = getManager();
-    if (!manager) return result(env, "GAME_STATE_NOT_READY");
-    // v17.14.6: data LevelManager belum dimuat saat game baru dibuka -> getCoin() menyentuh
-    // pointer NULL. Baca lewat pelindung SIGSEGV agar game tidak crash.
-    WalletRead w = {manager, getCoins, getCrystals, getGoblin, balanceLife, getLifeMax,
-                    0, 0, 0, 0, 0, 0};
+    WalletRead w{};
+    if (!prepareWalletRead(game, &w)) return result(env, "GAME_SYMBOL_MISSING");
+    // Dibaca lewat pelindung SIGSEGV agar game tidak crash bila data belum dimuat.
     if (!readWalletGuarded(&w)) return result(env, "GAME_STATE_NOT_READY|wallet_read_faulted");
+    if (w.coins < 0 || w.crystals < 0 || w.goblin < 0) return result(env, "GAME_STATE_NOT_READY");
     char text[200];
     snprintf(text, sizeof(text), "coins=%d;dm=%d;goblin=%d;life=%d;life_max=%d",
              w.coins, w.crystals, w.goblin, w.life, w.lifeMax);

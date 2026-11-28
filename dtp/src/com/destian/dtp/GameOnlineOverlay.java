@@ -91,9 +91,10 @@ public final class GameOnlineOverlay {
 
 
     /**
-     * v17.14.20: kode dari dialog Kode Hadiah asli game. Dipanggil dari hook native (thread GL).
-     * Klaim ke server (butuh login), lalu hadiah dimasukkan ke saldo native lewat jurnal
-     * anti-ganda yang sama dengan surat/kode sebelumnya.
+     * v1.0.9: kode dari dialog Kode Hadiah asli game. Dipanggil dari hook native (thread GL).
+     * BOLEH TANPA LOGIN: belum masuk -> klaim tamu per perangkat (redeem_code_guest); sudah masuk -> klaim akun
+     * (redeem_code), tersimpan permanen di server sehingga admin tahu siapa yang sudah klaim. Klaim tamu otomatis
+     * berpindah ke akun begitu perangkat ini Masuk/Daftar. Hadiah masuk ke saldo native lewat jurnal anti-ganda.
      */
     public static void handlePromoCode(final String rawCode) {
         WeakReference<Activity> ref = activeActivity;
@@ -108,18 +109,26 @@ public final class GameOnlineOverlay {
                         return;
                     }
                     final PlayerBackend backend = new PlayerBackend(activity.getApplicationContext());
-                    if (!backend.hasAccount()) {
-                        Toast.makeText(activity, "Masuk dulu untuk memakai Kode Hadiah: ketuk kotak avatar di beranda, atau pilih Akun > Ganti Akun.", Toast.LENGTH_LONG).show();
-                        return;
-                    }
                     Toast.makeText(activity, "Memeriksa kode hadiah...", Toast.LENGTH_SHORT).show();
                     Thread worker = new Thread(new Runnable() {
                         @Override public void run() {
                             JSONObject data = null; Exception failure = null;
-                            try { data = backend.redeemGiftCode(code); } catch (Exception e) { failure = e; }
-                            final JSONObject result = data; final Exception error = failure;
+                            boolean guest = !backend.hasAccount();
+                            try {
+                                if (!guest) {
+                                    try { data = backend.redeemGiftCode(code); }
+                                    catch (java.io.IOException accountError) {
+                                        String m = accountError.getMessage();
+                                        // Sesi kedaluwarsa (token dihapus PlayerBackend): tetap boleh klaim sebagai tamu.
+                                        if (m != null && m.startsWith("[HTTP 401]")) { guest = true; }
+                                        else throw accountError;
+                                    }
+                                }
+                                if (guest) data = backend.redeemGiftCodeAsGuest(code);
+                            } catch (Exception e) { failure = e; }
+                            final JSONObject result = data; final Exception error = failure; final boolean asGuest = guest;
                             activity.runOnUiThread(new Runnable() {
-                                @Override public void run() { showPromoResult(activity, result, error); }
+                                @Override public void run() { showPromoResult(activity, result, error, asGuest); }
                             });
                         }
                     }, "kic-redeem-promo-dialog");
@@ -144,16 +153,24 @@ public final class GameOnlineOverlay {
      * ditandai "applied" -> baru dialog sukses. Bila belum masuk dalam ~15 detik, pesan menjelaskan
      * status asli (hadiah tetap tersimpan aman dan dicoba lagi otomatis) beserta kode hasil native.
      */
-    private static void showPromoResult(final Activity activity, JSONObject data, Exception error) {
+    private static void showPromoResult(final Activity activity, JSONObject data, Exception error, final boolean guest) {
         if (activity == null || activity.isFinishing()) return;
         try {
             if (error != null) {
-                showPromoDialog(activity, "Kode tidak dapat diklaim: " + error.getMessage());
+                String m = String.valueOf(error.getMessage());
+                if (guest && m.contains("tidak dikenal")) {
+                    m = "Server belum diperbarui untuk klaim tanpa login. Admin perlu memasang SQL dan Edge Function google-player v1.0.9.";
+                }
+                showPromoDialog(activity, "Kode tidak dapat diklaim: " + m);
                 return;
             }
+            final String guestNote = guest
+                    ? "\n\nDiklaim tanpa akun. Masuk/Daftar kapan saja agar klaim ini tersimpan permanen di akunmu."
+                    : "\n\nKlaim tersimpan permanen di akunmu.";
             JSONObject claim = data == null ? null : data.optJSONObject("claim");
             JSONObject rewards = claim == null ? null : claim.optJSONObject("rewards");
             final String claimId = claim == null ? "" : claim.optString("claim_id", "");
+            final JSONObject rewardsRef = rewards;
             final String summary = GameGiftCodeActivity.describeRewards(rewards);
             if (claim == null || rewards == null || claimId.isEmpty()) {
                 // Server lama: kode dipakai di server tetapi data hadiah tidak dikembalikan. Tarik ulang dari server.
@@ -167,7 +184,8 @@ public final class GameOnlineOverlay {
             if (!NativeGameRuntimeSync.hasNativeReward(rewards)) {
                 // Hanya Mata Event: tersimpan di akun (Event Shop), tidak ada saldo native yang berubah.
                 showPromoDialog(activity, "Kode berhasil diklaim!\n" + summary
-                        + "\nMata Event dipakai di Event Shop.");
+                        + (guest ? "\nMata Event masuk ke akunmu saat kamu Masuk/Daftar, lalu dipakai di Event Shop."
+                                 : "\nMata Event dipakai di Event Shop.") + guestNote);
                 return;
             }
             NativeGameRuntimeSync.queueCodeClaim(app, claimId, rewards);
@@ -182,7 +200,10 @@ public final class GameOnlineOverlay {
                     String state = NativeGameRuntimeSync.claimState(app, claimId);
                     if ("applied".equals(state)) {
                         showPromoDialog(activity, "Kode berhasil diklaim!\n" + summary
-                                + "\nHadiah sudah masuk ke saldo game.");
+                                + "\nHadiah sudah masuk ke saldo game."
+                                + (guest && rewardsRef.optLong("event_eyes", 0L) > 0L
+                                        ? "\nMata Event masuk ke akunmu saat kamu Masuk/Daftar." : "")
+                                + guestNote);
                         return;
                     }
                     if (System.currentTimeMillis() - startedAt > 15000L) {

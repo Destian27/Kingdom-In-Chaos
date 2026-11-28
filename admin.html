@@ -208,7 +208,7 @@ body.dark{background:radial-gradient(1200px 600px at 20% -10%,#1d2f66 0,#0b1226 
   </section>
   <section class="page hide" id="page-kode"><div class="card" id="rewardCodesAdminCard">
       <p class="sectionTitle">Kode Hadiah — Buat dan Salin</p>
-      <p class="mini">Admin menentukan sendiri kode dan isi hadiahnya: Mata Event, Kristal, Koin, dan Koin Goblin. Pemain memasukkan kode lewat tombol Kode Hadiah di dalam game. Kode yang sama hanya dapat diklaim satu kali per akun.</p>
+      <p class="mini">Admin menentukan sendiri kode dan isi hadiahnya: Mata Event, Kristal, Koin, dan Koin Goblin. Pemain memasukkan kode lewat tombol Kode Hadiah di dalam game — boleh TANPA login (tercatat sebagai Tamu per perangkat). Setelah pemain Masuk/Daftar, klaim itu otomatis berpindah ke akunnya dan tersimpan permanen. Kode yang sama hanya dapat diklaim satu kali per akun dan per perangkat.</p>
       <div class="dataGrid">
         <div><label for="rewardCodeValue">Kode hadiah</label><input id="rewardCodeValue" maxlength="40" placeholder="CONTOH: DTP-HEMAT-2026" autocapitalize="characters"></div>
         <div><label for="rewardCodeMaxUses">Maksimal klaim semua pemain</label><input id="rewardCodeMaxUses" type="number" min="1" max="10000000" value="100"></div>
@@ -225,6 +225,10 @@ body.dark{background:radial-gradient(1200px 600px at 20% -10%,#1d2f66 0,#0b1226 
       <div class="detailBlock"><p class="sectionTitle">Kode yang sudah dibuat</p>
         <div class="toolbar"><button class="ghost" id="btnRewardCodesRefresh">Muat ulang kode</button></div>
         <div class="tableWrap"><table style="min-width:760px"><thead><tr><th>Kode</th><th>Hadiah</th><th>Klaim</th><th>Status</th><th>Masa berlaku</th><th>Aksi</th></tr></thead><tbody id="rewardCodeRows"><tr><td colspan="6">Belum dimuat.</td></tr></tbody></table></div>
+      </div>
+      <div class="detailBlock"><p class="sectionTitle">Riwayat klaim kode hadiah — siapa yang sudah klaim</p>
+        <div class="toolbar"><button class="ghost" id="btnRewardClaimsRefresh">Muat ulang riwayat</button></div>
+        <div class="tableWrap"><table style="min-width:820px"><thead><tr><th>Waktu</th><th>Kode</th><th>Pemain</th><th>Hadiah</th><th>Status</th></tr></thead><tbody id="rewardClaimRows"><tr><td colspan="5">Belum dimuat.</td></tr></tbody></table></div>
       </div>
     </div></section>
   <section class="page hide" id="page-surat"><div class="card" id="playerMailAdminCard">
@@ -569,7 +573,7 @@ async function startAdminRealtime() {
     });
     adminRealtimeChannel = adminRealtimeClient.channel("google-admin-dashboard")
       .on("broadcast", { event: "google_player_changed" }, async () => {
-        await Promise.allSettled([loadGooglePlayers(), loadPlayerMail(), loadGoogleActivity()]);
+        await Promise.allSettled([loadGooglePlayers(), loadPlayerMail(), loadGoogleActivity(), loadRewardClaims()]);
       })
       .subscribe(status => {
         admin$("googleRealtimeStatus").textContent = "Realtime: " + status;
@@ -580,7 +584,7 @@ async function startAdminRealtime() {
   // Fallback polling makes dashboard recover after missed or disconnected broadcasts.
   adminRefreshTimer = setInterval(() => {
     if (dashboardOpen && currentPage !== "maintenance" && creds) {
-      Promise.allSettled([loadGooglePlayers(), loadPlayerMail(), loadGoogleActivity()]);
+      Promise.allSettled([loadGooglePlayers(), loadPlayerMail(), loadGoogleActivity(), loadRewardClaims()]);
     }
   }, 15000);
 }
@@ -591,7 +595,7 @@ async function openPlayerDashboard() {
   try {
     const me = await gameAdminRequest("whoami");
     admin$("adminWhoami").textContent = "Admin: " + (me.admin.email || me.admin.user_id) + " • peran: " + me.admin.role;
-    await Promise.all([loadGooglePlayers(), loadRewardCodes(), loadPlayerMail(), loadGoogleActivity()]);
+    await Promise.all([loadGooglePlayers(), loadRewardCodes(), loadRewardClaims(), loadPlayerMail(), loadGoogleActivity()]);
     dashboardOpen = true;
     await startAdminRealtime();
     await Promise.allSettled([loadCaveBossAdmin(), loadEventStoreAdmin()]);
@@ -697,6 +701,24 @@ async function loadRewardCodes() {
     });
   } catch (e) { rows.innerHTML = `<tr><td colspan="6">${escapeHtml(e.message)}</td></tr>`; }
 }
+// v1.0.9: riwayat klaim kode (akun tersimpan permanen; klaim tanpa login tampil sebagai Tamu sampai perangkatnya masuk).
+async function loadRewardClaims() {
+  const rows = admin$("rewardClaimRows");
+  if (!rows) return;
+  if (/Belum dimuat/.test(rows.textContent)) rows.innerHTML = `<tr><td colspan="5">Memuat riwayat klaim...</td></tr>`;
+  try {
+    const claims = await gameAdminRequest("list_reward_code_claims");
+    rows.innerHTML = claims.length ? claims.map(c => {
+      const who = c.player_uuid
+        ? `<b>${escapeHtml(c.nickname || "-")}</b>${c.player_id ? ` (ID ${escapeHtml(c.player_id)})` : ""}`
+        : `<b>Tamu</b> (perangkat ${escapeHtml(c.device_short || "-")})`;
+      const status = c.player_uuid
+        ? (c.attached_at ? `Akun (dulu tamu, dipindah ${escapeHtml(formatDate(c.attached_at))})` : "Akun")
+        : "Tamu — belum masuk akun";
+      return `<tr><td>${escapeHtml(formatDate(c.claimed_at))}</td><td><b>${escapeHtml(c.code)}</b></td><td>${who}</td><td>${escapeHtml(formatRewardConfig(c.reward))}</td><td>${status}</td></tr>`;
+    }).join("") : `<tr><td colspan="5">Belum ada klaim kode.</td></tr>`;
+  } catch (e) { rows.innerHTML = `<tr><td colspan="5">${escapeHtml(e.message)}</td></tr>`; }
+}
 // v17.14.17: label Indonesia untuk kode aktivitas. Kode yang belum terdaftar tetap tampil apa adanya.
 const ACTIVITY_LABELS = {
   google_login: "Pemain masuk (login)", profile_completed: "Pemain menyelesaikan pendaftaran",
@@ -774,6 +796,7 @@ admin$("btnGoogleActivityRefresh").onclick = loadGoogleActivity;
 
 admin$("btnGooglePlayersRefresh").onclick = loadGooglePlayers;
 admin$("btnRewardCodesRefresh").onclick = loadRewardCodes;
+admin$("btnRewardClaimsRefresh").onclick = loadRewardClaims;
 admin$("btnCreateRewardCode").onclick = async () => {
   const btn = admin$("btnCreateRewardCode"), status = admin$("rewardCodeStatus");
   btn.disabled = true; status.textContent = "Membuat kode hadiah...";
@@ -794,6 +817,7 @@ admin$("btnCreateRewardCode").onclick = async () => {
     try { await navigator.clipboard.writeText(data.code); status.textContent += " Kode juga sudah disalin."; } catch {}
     admin$("rewardCodeValue").value = ""; admin$("rewardCodeReason").value = "";
     await loadRewardCodes();
+    await loadRewardClaims();
     refreshActivityQuietly();
   } catch(e) { status.textContent = e.message; }
   finally { btn.disabled = false; }

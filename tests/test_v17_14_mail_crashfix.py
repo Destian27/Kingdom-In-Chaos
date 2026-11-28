@@ -68,9 +68,9 @@ def test_admin_realtime_broadcast_plus_poll_fallback_refreshes_player_and_mail_t
 def test_version_and_package_are_bumped_for_v17_14_2():
     yml = read('kingdom-in-chaos-decompiled/apktool.yml')
     build = read('build_dtp.py')
-    assert 'versionCode: 108' in yml
-    assert 'versionName: 1.0.8' in yml
-    assert 'KingdomInChaosDTP-v1.0.8.apk' in build
+    assert 'versionCode: 109' in yml
+    assert 'versionName: 1.0.9' in yml
+    assert 'KingdomInChaosDTP-v1.0.9.apk' in build
 
 
 
@@ -82,7 +82,7 @@ def test_native_lifemax_guard_still_returns_24_for_achievement_reward_flow():
     # v17.14.6: LifeMax tetap dibaca lewat getLifeMax(), kini di dalam pembacaan terlindung.
     assert 'w->lifeMax = w->getLifeMax();' in native
     assert 'const int lifeMax = before.lifeMax;' in native
-    assert 'const int afterLifeMax = after.lifeMax;' in native
+    assert 'after.lifeMax > 0 && after.lifeMax <= 24' in native
     # The second BalanceLifeStatus out parameter is regen time, not maximum life.
     assert 'w->balanceLife(&w->life, &w->secondsToNextLife)' in native
 

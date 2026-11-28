@@ -1,4 +1,6 @@
-// v1.0.9 (isi sama dengan v1.0.7 + aksi "ping" untuk cek server). v1.0.7: LOGIN GOOGLE DIHAPUS TOTAL. Pemain masuk dengan Nama Pengguna + Kata Sandi (hash PBKDF2 di tabel
+// v1.0.9: aksi "ping" (cek server) + Kode Hadiah TANPA LOGIN (aksi redeem_code_guest, per device_id) + klaim tamu dipindah ke akun saat Masuk/Daftar,
+// sehingga tercatat permanen dan admin bisa melihat siapa yang sudah klaim. Selain itu sama dengan v1.0.7.
+// v1.0.7: LOGIN GOOGLE DIHAPUS TOTAL. Pemain masuk dengan Nama Pengguna + Kata Sandi (hash PBKDF2 di tabel
 // game_google_player_credentials). Setelah register/login server memberi token sesi bertanda tangan HMAC-SHA256
 // yang dikirim game sebagai "Authorization: Bearer <token>". Nama function tetap `google-player` agar URL di APK sama.
 // Rahasia penanda tangan token: secret function PLAYER_SESSION_SECRET (opsional); bila kosong dipakai turunan dari SUPABASE_SERVICE_ROLE_KEY.
@@ -348,6 +350,47 @@ async function ensureClaimPayload(identity: Identity, code: string, redeemed: an
   return { ...(base as Record<string, unknown>), claim: { claim_id: (claimRow as any).claim_id, code, rewards } };
 }
 
+// ---------------- v1.0.9: Kode Hadiah tamu (tanpa login) ----------------
+const DEVICE_ID_RE = /^[A-Za-z0-9-]{16,64}$/;
+function readDeviceId(body: Record<string, unknown>): string | null {
+  const id = typeof body.device_id === "string" ? body.device_id.trim() : "";
+  return DEVICE_ID_RE.test(id) ? id : null;
+}
+
+// Tukar kode tanpa akun. Server hanya memvalidasi kode & mencatat klaim per perangkat; APK memasukkan hadiah ke game.
+async function redeemCodeGuest(body: Record<string, unknown>) {
+  const deviceId = readDeviceId(body);
+  if (!deviceId) throw new Error("ID perangkat tidak valid. Perbarui aplikasi lalu coba lagi.");
+  const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+  if (!/^[A-Z0-9-]{4,40}$/.test(code)) throw new Error("Format kode hadiah tidak valid.");
+  const redeemed = await requireData<any>(service.rpc("game_guest_redeem_reward_code", { p_device_id: deviceId, p_code: code }));
+  // Catatan: klaim tamu dicatat di tabel game_reward_code_claims (bukan game_google_activity, yang wajib punya player_uuid).
+  return redeemed;
+}
+
+// Setelah Masuk/Daftar: pindahkan klaim tamu perangkat ini ke akun. Kegagalan di sini tidak boleh menggagalkan login.
+async function attachGuestClaims(playerUuid: string, body: Record<string, unknown>) {
+  const deviceId = readDeviceId(body);
+  if (!deviceId) return null;
+  try {
+    const { data, error } = await service.rpc("game_attach_guest_claims", { p_player_uuid: playerUuid, p_device_id: deviceId });
+    if (error) { console.warn("attach guest claims failed:", error.message); return null; }
+    return data;
+  } catch (e) {
+    console.warn("attach guest claims failed:", (e as Error).message);
+    return null;
+  }
+}
+
+// Catat device_id pada klaim akun (agar perangkat yang sama tidak bisa menukar ulang kode itu sebagai tamu).
+async function stampClaimDevice(claimId: unknown, body: Record<string, unknown>) {
+  const deviceId = readDeviceId(body);
+  if (!deviceId || typeof claimId !== "string") return;
+  const { error } = await service.from("game_reward_code_claims").update({ device_id: deviceId })
+    .eq("claim_id", claimId).is("device_id", null);
+  if (error) console.warn("stamp claim device failed:", error.message);
+}
+
 async function notifyAdminDashboard(identity: Identity, resource: string) {
   const { data: player, error } = await service.from("game_google_players")
     .select("player_uuid,email").eq("google_sub", identity.sub).maybeSingle();
@@ -435,24 +478,31 @@ Deno.serve(async (request: Request) => {
     if (!isObject(body)) return fail("Request body tidak valid.");
     const action = String(body.action ?? "");
 
+    // Aksi tanpa sesi: daftar & masuk. Hasilnya berisi token sesi untuk permintaan berikutnya.
+    if (action === "register" || action === "login") {
+      const done = action === "register" ? await registerPlayer(body) : await loginPlayer(body);
+      // v1.0.9: klaim kode hadiah yang dibuat saat belum masuk dipindahkan ke akun ini (tersimpan permanen).
+      const attached = await attachGuestClaims(String(done.player.player_uuid), body);
+      await notifyAdminDashboard(identityFromPlayer(done.player), action === "register" ? "complete_profile" : "bootstrap");
+      return json({ ok: true, data: { ...done.result, guest_claims: attached } });
+    }
     // v1.0.9: cek kesehatan server tanpa sesi. Buka lewat tombol "Test" di Supabase atau curl; harus ok:true.
     if (action === "ping") {
       const checks: Record<string, string> = {};
-      for (const table of ["game_google_players", "game_google_player_credentials", "game_google_player_economy", "game_google_player_mail"]) {
+      for (const table of ["game_google_players", "game_google_player_credentials", "game_google_player_economy", "game_google_player_mail", "game_reward_codes", "game_reward_code_claims"]) {
         const { error } = await service.from(table).select("*", { head: true, count: "exact" }).limit(1);
         checks[table] = error ? `GAGAL: ${error.message}` : "ok";
       }
       const { error: colError } = await service.from("game_google_player_credentials").select("failed_attempts,locked_until").limit(1);
       checks["credentials.failed_attempts/locked_until"] = colError ? `GAGAL: ${colError.message}` : "ok";
+      const { error: guestColError } = await service.from("game_reward_code_claims").select("device_id,guest,attached_at").limit(1);
+      checks["claims.device_id/guest/attached_at"] = guestColError ? `GAGAL: ${guestColError.message}` : "ok";
       const allOk = Object.values(checks).every((v) => v === "ok");
-      return json({ ok: allOk, data: { version: "1.0.9-password", login: "nama pengguna + kata sandi", checks } }, allOk ? 200 : 500);
+      return json({ ok: allOk, data: { version: "1.0.9-password", login: "nama pengguna + kata sandi", guest_code: true, checks } }, allOk ? 200 : 500);
     }
-
-    // Aksi tanpa sesi: daftar & masuk. Hasilnya berisi token sesi untuk permintaan berikutnya.
-    if (action === "register" || action === "login") {
-      const done = action === "register" ? await registerPlayer(body) : await loginPlayer(body);
-      await notifyAdminDashboard(identityFromPlayer(done.player), action === "register" ? "complete_profile" : "bootstrap");
-      return json({ ok: true, data: done.result });
+    // v1.0.9: Kode Hadiah boleh dipakai TANPA login.
+    if (action === "redeem_code_guest") {
+      return json({ ok: true, data: await redeemCodeGuest(body) });
     }
 
     const identity = await verifySession(request);
@@ -477,6 +527,7 @@ Deno.serve(async (request: Request) => {
       // v17.14.21: APK memasukkan hadiah ke saldo game dari objek `claim`. Bila SQL di Supabase masih versi lama
       // (RPC tidak mengembalikan `claim`), ambil klaim yang baru saja dibuat agar hadiah tetap masuk ke game.
       data = await ensureClaimPayload(identity, code, redeemed);
+      await stampClaimDevice((data as any)?.claim?.claim_id, body);
     } else if (action === "get_code_claims") {
       // v17.14.19: klaim kode hadiah terbaru yang hadiahnya harus masuk ke saldo native (pemulihan).
       const player = await requireData<any>(service.from("game_google_players")

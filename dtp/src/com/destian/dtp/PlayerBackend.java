@@ -26,6 +26,10 @@ public final class PlayerBackend {
     private static final String PREFS = "kic_player_session_v1";
     private static final String KEY_TOKEN = "session_token";
     private static final String KEY_NAME = "player_name";
+    // v1.0.9: ID perangkat acak (bukan data pribadi). Dipakai agar klaim Kode Hadiah TANPA login tercatat per perangkat
+    // dan otomatis berpindah ke akun saat perangkat ini Masuk/Daftar. Tidak dihapus saat Keluar dari Akun.
+    private static final String DEVICE_PREFS = "kic_device_v1";
+    private static final String KEY_DEVICE_ID = "device_id";
     private static final int TIMEOUT_MS = 20000;
 
     private final Context context;
@@ -35,6 +39,17 @@ public final class PlayerBackend {
         if (context == null) throw new IllegalArgumentException("Context wajib diisi.");
         this.context = context.getApplicationContext();
         this.prefs = this.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** v1.0.9: ID perangkat anonim (UUID acak, dibuat sekali). */
+    public String getDeviceId() {
+        SharedPreferences dev = context.getSharedPreferences(DEVICE_PREFS, Context.MODE_PRIVATE);
+        String id = dev.getString(KEY_DEVICE_ID, "");
+        if (id == null || !id.matches("[A-Za-z0-9-]{16,64}")) {
+            id = java.util.UUID.randomUUID().toString();
+            dev.edit().putString(KEY_DEVICE_ID, id).commit();
+        }
+        return id;
     }
 
     public boolean hasAccount() {
@@ -72,6 +87,7 @@ public final class PlayerBackend {
         try {
             body.put("nickname", nickname == null ? "" : nickname.trim());
             body.put("password", password == null ? "" : password);
+            body.put("device_id", getDeviceId()); // v1.0.9: klaim kode hadiah tamu dipindah ke akun ini
         } catch (JSONException e) { throw new IOException("Tidak dapat menyiapkan data akun.", e); }
         JSONObject result = playerRequest(action, body, ANON_KEY);
         String token = result.optString("token", "");
@@ -100,9 +116,20 @@ public final class PlayerBackend {
 
     public JSONObject redeemGiftCode(String code) throws IOException {
         JSONObject body = new JSONObject();
-        try { body.put("code", code == null ? "" : code.trim()); }
+        try { body.put("code", code == null ? "" : code.trim()); body.put("device_id", getDeviceId()); }
         catch (JSONException e) { throw new IOException("Tidak dapat menyiapkan kode hadiah.", e); }
         return requestSavedAccount("redeem_code", body);
+    }
+
+    /**
+     * v1.0.9: tukar Kode Hadiah TANPA login. Server memvalidasi kode dan mencatat klaim per perangkat; hadiah dimasukkan
+     * ke game oleh APK. Setelah perangkat ini Masuk/Daftar, klaim otomatis berpindah ke akun (tercatat permanen).
+     */
+    public JSONObject redeemGiftCodeAsGuest(String code) throws IOException {
+        JSONObject body = new JSONObject();
+        try { body.put("code", code == null ? "" : code.trim()); body.put("device_id", getDeviceId()); }
+        catch (JSONException e) { throw new IOException("Tidak dapat menyiapkan kode hadiah.", e); }
+        return playerRequest("redeem_code_guest", body, ANON_KEY);
     }
 
     /** v17.14.19: klaim kode hadiah milik akun ini yang hadiahnya perlu dimasukkan ke saldo native. */

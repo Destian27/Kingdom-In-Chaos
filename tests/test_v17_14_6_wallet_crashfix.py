@@ -34,10 +34,10 @@ def test_native_membaca_saldo_lewat_pelindung_sigsegv():
     assert "readWalletGuarded(&w)" in wallet
     apply_w = cpp.split("Java_com_destian_dtp_NativeGameRuntimeBridge_applyWalletTargetsNative", 1)[1]
     apply_w = apply_w.split("Java_com_destian_dtp_NativeGameRuntimeBridge_getWalletNative", 1)[0]
-    assert "readWalletGuarded(&before)" in apply_w and "readWalletGuarded(&after)" in apply_w
+    assert "runGuarded(readWalletBody, &before)" in apply_w and "runGuarded(readWalletBody, &after)" in apply_w
     econ = cpp.split("Java_com_destian_dtp_NativeGameRuntimeBridge_applyEconomyNative", 1)[1]
     econ = econ.split("Java_com_destian_dtp_NativeGameRuntimeBridge_installEconomyHooksNative", 1)[0]
-    assert "runGuarded(readEconomyBody, &econBefore)" in econ
+    assert "runGuarded(readWalletBody, &before)" in econ
 
 
 def test_tidak_ada_pembacaan_saldo_langsung_di_jni():
@@ -63,6 +63,6 @@ def test_layar_maintenance_menampilkan_detail_error():
 
 def test_versi_17_14_6():
     yml = read_text("kingdom-in-chaos-decompiled/apktool.yml")
-    assert "versionName: 1.0.8" in yml and "versionCode: 108" in yml
-    assert "KingdomInChaosDTP-v1.0.8.apk" in read_text("build_dtp.py")
-    assert "KingdomInChaosDTP-v1.0.8.apk" in read_text(".github/workflows/build-apk.yml")
+    assert "versionName: 1.0.9" in yml and "versionCode: 109" in yml
+    assert "KingdomInChaosDTP-v1.0.9.apk" in read_text("build_dtp.py")
+    assert "KingdomInChaosDTP-v1.0.9.apk" in read_text(".github/workflows/build-apk.yml")

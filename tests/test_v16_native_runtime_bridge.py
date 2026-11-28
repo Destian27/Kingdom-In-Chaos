@@ -24,9 +24,9 @@ def test_android_only_pushes_admin_revised_currency_to_native_wallet():
     assert "NativeGameRuntimeBridge.applyEconomy(coins, crystals, goblin, eventEyes)" in sync
     assert "targetCoins < -1" in bridge and "targetCrystals < -1" in bridge
     assert "targetGoblinCoins < -1" in bridge
-    assert "_ZN12LevelManager7getCoinEv" in bridge
-    assert "_ZN12LevelManager10getCrystalEv" in bridge
-    assert "_ZN12LevelManager13getGoblinCoinEv" in bridge
+    # v1.0.9: saldo asli = UserDataManager::getGlobalInfo(19/20/21), bukan LevelManager (perolehan dalam level).
+    assert "_ZN15UserDataManager13getGlobalInfoE12UserDataType" in bridge
+    assert "kGlobalCoins = 19" in bridge and "kGlobalCrystals = 20" in bridge and "kGlobalGoblin = 21" in bridge
 
 def test_cave_boss_is_fetched_in_game_but_banner_limit_is_explicit():
     app = read("dtp/src/com/destian/dtp/DtpApp.java")

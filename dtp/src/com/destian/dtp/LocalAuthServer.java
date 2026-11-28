@@ -235,8 +235,14 @@ public final class LocalAuthServer {
         String user = trim(q.get("username"));
         String pass = q.get("password") == null ? "" : q.get("password");
         PlayerBackend backend = new PlayerBackend(context);
-        boolean sameSession = backend.hasAccount() && user.equalsIgnoreCase(backend.getSavedAccountName());
-        if (!(sameSession && digest(user, pass).equals(verifiedDigest))) {
+        // v1.0.9: dialog nama panggilan/avatar kadang mengirim permintaan tanpa nama pengguna atau tanpa kata sandi.
+        // Selama sesi akun ini masih sah di perangkat, pakai nama akun yang tersimpan dan jangan menolak.
+        String saved = backend.getSavedAccountName();
+        boolean sameSession = backend.hasAccount() && !saved.isEmpty()
+                && (user.isEmpty() || user.equalsIgnoreCase(saved));
+        if (sameSession) user = saved;
+        boolean needVerify = !(sameSession && (pass.isEmpty() || digest(user, pass).equals(verifiedDigest)));
+        if (needVerify) {
             try {
                 accepted(user, pass, callBackend(true, user, pass));
             } catch (IOException e) {

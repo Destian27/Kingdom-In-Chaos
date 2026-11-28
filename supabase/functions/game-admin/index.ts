@@ -439,6 +439,29 @@ async function listRewardCodes() {
     .order("created_at", { ascending: false }).limit(500));
 }
 
+// v1.0.9: siapa saja yang sudah klaim kode hadiah. Klaim tanpa login muncul sebagai "Tamu" (per perangkat);
+// begitu perangkat itu masuk, klaimnya berpindah ke akun dan namanya tampil permanen di sini.
+async function listRewardCodeClaims(body: Record<string, unknown>) {
+  let query = service.from("game_reward_code_claims")
+    .select("claim_id, code_id, player_uuid, device_id, guest, attached_at, reward_applied, claimed_at, native_credit, code:game_reward_codes(code), player:game_google_players(player_id, nickname, email)")
+    .order("claimed_at", { ascending: false }).limit(500);
+  if (typeof body.code_id === "string" && body.code_id) query = query.eq("code_id", uuid(body.code_id, "ID kode hadiah"));
+  const rows = await requireData<any[]>(query);
+  return rows.map((r: any) => ({
+    claim_id: r.claim_id,
+    code: r.code?.code ?? "",
+    reward: r.reward_applied ?? {},
+    claimed_at: r.claimed_at,
+    guest: !!r.guest,
+    attached_at: r.attached_at ?? null,
+    device_short: r.device_id ? String(r.device_id).slice(0, 8) : "",
+    player_uuid: r.player_uuid ?? null,
+    player_id: r.player?.player_id ?? null,
+    nickname: r.player?.nickname ?? null,
+    email: r.player?.email ?? null,
+  }));
+}
+
 async function createRewardCode(adminId: string, body: Record<string, unknown>) {
   const code = cleanText(body.code, 4, 40, "Kode hadiah").toUpperCase();
   if (!/^[A-Z0-9-]{4,40}$/.test(code)) throw new Error("Kode hanya boleh berisi huruf A-Z, angka, dan tanda hubung.");
@@ -617,6 +640,7 @@ Deno.serve(async (request: Request) => {
     let result: unknown;
     if (action === "list_google_players") result = await listGooglePlayers();
     else if (action === "list_reward_codes") result = await listRewardCodes();
+    else if (action === "list_reward_code_claims") result = await listRewardCodeClaims(body);
     else if (action === "list_player_mail") result = await listPlayerMail();
     else if (action === "list_google_activity") result = await listGoogleActivity();
     else if (action === "send_player_mail") result = await sendPlayerMail(user.id, actorLabel(user), body);

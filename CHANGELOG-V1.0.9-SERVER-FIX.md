@@ -29,3 +29,19 @@ tes struktur lolos, Java hanya dicek keseimbangan kurung.
 - Laporan cek otomatis di akhir (tabel, kolom, index, fungsi): semua baris harus "OK".
 - Audit statis: semua tabel, kolom, dan RPC yang dipakai function player + admin ada di SQL; tidak ada konflik tipe kembalian fungsi;
   semua policy/trigger/publication aman diulang.
+
+## Tambahan APK v1.0.9: tombol Chat tidak lagi memantul ke "Ubah Akun"
+- Temuan dari disassembly `UIFloatingWindow::onChat` (0x3573b8): Chat hanya terbuka bila uid > 0 DAN nama panggilan di memori
+  game (NetworkManager+32) tidak kosong. Bila kosong, game membuka UIPopupAccountModify (halaman "Ubah Akun") dan Chat batal.
+- `tools/patch_v1_0_9_chat_gate.py` (dipanggil build_dtp.py): satu instruksi `beq.n` di 0x3573d4 diganti `nop`, sehingga Chat
+  terbuka selama pemain sudah masuk. Divalidasi byte-demi-byte; idempoten; berlaku di armeabi-v7a dan armeabi.
+- `LocalAuthServer.modify`: permintaan nama panggilan/avatar tanpa nama pengguna atau tanpa kata sandi tidak lagi ditolak
+  selama sesi akun masih sah di perangkat (sebelumnya memicu toast "Kesalahan jaringan").
+
+## Batasan jujur
+- Jendela Chat memakai server chat bawaan pengembang asli (socket :21345 ke alamat dari aset worldBossIps_eng). Server itu
+  bukan bagian dari Supabase DTP, jadi pesan chat waktu nyata baru berfungsi bila server tersebut masih hidup. Perbaikan ini
+  hanya memastikan jendela Chat terbuka dan tidak memantul ke Ubah Akun.
+- Tombol lain selain Chat yang ikut membuka "Ubah Akun" tidak ditemukan di kode game (hanya onChat dan tombol avatar beranda
+  yang membukanya). Bila masih terjadi, kirim nama tombol + screenshot-nya.
+- Belum dibuild/diuji di HP (tidak ada SDK di sini). Perlu build APK ulang dari zip ini.

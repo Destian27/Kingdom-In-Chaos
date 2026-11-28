@@ -46,5 +46,5 @@ def test_layar_masuk_daftar_tanpa_google():
 
 def test_versi_17_14_8():
     yml = read_text("kingdom-in-chaos-decompiled/apktool.yml")
-    assert "versionName: 1.0.8" in yml and "versionCode: 108" in yml
-    assert "KingdomInChaosDTP-v1.0.8.apk" in read_text("build_dtp.py")
+    assert "versionName: 1.0.9" in yml and "versionCode: 109" in yml
+    assert "KingdomInChaosDTP-v1.0.9.apk" in read_text("build_dtp.py")

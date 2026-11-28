@@ -55,11 +55,11 @@ def test_sql_mail_claim_credits_event_eyes():
 
 
 def test_admin_panel_no_longer_tells_admin_to_wait_for_player_claim():
-    html = read(ROOT / "kingdom-in-chaos-dtp-admin-v17_14_20.html")
+    html = read(ROOT / "kingdom-in-chaos-dtp-admin-v1_0_9.html")
     assert "pemain harus menekan Klaim" not in html and "Menunggu klaim" not in html
     assert 'id="mailEyes"' in html and "event_eyes: Number" in html
     assert read(ROOT / "admin.html") == html
-    admin_ts = read(ROOT / "kingdom-in-chaos-dtp-game-admin-function-v17_14_20.ts")
+    admin_ts = read(ROOT / "kingdom-in-chaos-dtp-game-admin-function-v1_0_9.ts")
     assert 'delivery: "auto"' in admin_ts
-    assert read(ROOT / "supabase/functions/google-player/index.ts") == read(ROOT / "kingdom-in-chaos-dtp-player-function-v1_0_7.ts")
-    assert read(ROOT / "supabase/functions/game-admin/index.ts") == read(ROOT / "kingdom-in-chaos-dtp-game-admin-function-v17_14_20.ts")
+    assert read(ROOT / "supabase/functions/google-player/index.ts") == read(ROOT / "kingdom-in-chaos-dtp-player-function-v1_0_9.ts")
+    assert read(ROOT / "supabase/functions/game-admin/index.ts") == read(ROOT / "kingdom-in-chaos-dtp-game-admin-function-v1_0_9.ts")

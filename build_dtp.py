@@ -124,6 +124,14 @@ def patch_local_auth():
     run([sys.executable, patcher])
 
 
+def patch_chat_gate():
+    # v1.0.9: Chat tidak lagi dialihkan ke "Ubah Akun" saat nama panggilan di memori game kosong.
+    patcher = os.path.join(TOOLS, "patch_v1_0_9_chat_gate.py")
+    if not os.path.isfile(patcher):
+        sys.exit("Script patch gerbang Chat tidak ditemukan: " + patcher)
+    run([sys.executable, patcher])
+
+
 def compile_native_bridge():
     ndk = ndk_root()
     host = "windows-x86_64" if IS_WIN else ("darwin-arm64" if sys.platform == "darwin" and os.uname().machine == "arm64" else "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64")
@@ -196,6 +204,7 @@ def main():
     patch_total_recharge()
     patch_ui_polish()
     patch_local_auth()
+    patch_chat_gate()
     compile_native_bridge()
     dex = compile_dex()
 
