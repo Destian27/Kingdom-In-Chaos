@@ -34,7 +34,6 @@ public final class GameOnlineOverlay {
     private static final String TAG_MAIL_BUTTON = "com.destian.dtp.GAME_MAIL_BUTTON";
     private static final String TAG_CAVE_BOSS_STATUS = "com.destian.dtp.CAVE_BOSS_STATUS";
     private static final String TAG_EVENT_STORE_BUTTON = "com.destian.dtp.EVENT_STORE_BUTTON";
-    private static final String TAG_CRASH_REPORT_BUTTON = "com.destian.dtp.CRASH_REPORT_BUTTON";
     private static final String TAG_HOTSPOTS = "com.destian.dtp.GAME_HOTSPOTS";
     private static final String TAG_BARTER_BUTTON = "com.destian.dtp.BARTER_BUTTON";
     private static volatile WeakReference<Activity> activeActivity = new WeakReference<>(null);
@@ -81,9 +80,7 @@ public final class GameOnlineOverlay {
                 root.addView(eventButton, eventParams);
                 eventButton.bringToFront();
             }
-            addCrashReportEntry(activity, root);
             installEconomyHooksLater(activity, root, 0);
-            showPendingCrashReport(activity);
         } catch (Throwable ignored) {
             // The original native game keeps working if an optional overlay cannot be added.
         }
@@ -516,121 +513,8 @@ public final class GameOnlineOverlay {
         return NumberFormat.getIntegerInstance(new Locale("id", "ID")).format(value);
     }
 
-    /** Refresh the small report icon and automatically show a newly saved report. */
-    public static void refreshCrashReportUi(final Activity activity) {
-        if (activity == null || activity.isFinishing()) return;
-        activity.runOnUiThread(new Runnable() {
-            @Override public void run() {
-                try {
-                    View content = activity.findViewById(android.R.id.content);
-                    if (content instanceof FrameLayout) {
-                        addCrashReportEntry(activity, (FrameLayout) content);
-                    }
-                    showPendingCrashReport(activity);
-                } catch (Throwable ignored) { }
-            }
-        });
-    }
-
-    /** Automatically display the saved report once per app process/report. */
-    public static void showPendingCrashReport(final Activity activity) {
-        if (activity == null || activity.isFinishing()) return;
-        try {
-            final String report = CrashReporter.peekReport(activity.getApplicationContext());
-            if (report == null) return;
-            final String key = Integer.toHexString(report.hashCode()) + ":" + report.length();
-            SharedPreferences prefs = activity.getSharedPreferences("kic_crash_reports", Context.MODE_PRIVATE);
-            if (key.equals(prefs.getString("last_auto_shown_signature", ""))) return;
-            prefs.edit().putString("last_auto_shown_signature", key).apply();
-            activity.runOnUiThread(new Runnable() {
-                @Override public void run() {
-                    if (!activity.isFinishing()) showCrashReportDialog(activity);
-                }
-            });
-        } catch (Throwable ignored) { }
-    }
-
-    /** Small warning icon remains available to reopen the full report later. */
-    private static void addCrashReportEntry(final Activity activity, FrameLayout root) {
-        try {
-            View existing = root.findViewWithTag(TAG_CRASH_REPORT_BUTTON);
-            String report = CrashReporter.peekReport(activity.getApplicationContext());
-            if (report == null) {
-                if (existing != null) root.removeView(existing);
-                return;
-            }
-            if (existing != null) {
-                existing.bringToFront();
-                return;
-            }
-            Button button = new Button(activity);
-            button.setTag(TAG_CRASH_REPORT_BUTTON);
-            button.setText("!");
-            button.setTextSize(19f);
-            button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            button.setAllCaps(false);
-            button.setTextColor(Color.WHITE);
-            button.setPadding(0, 0, 0, 0);
-            button.setBackground(buttonBackground());
-            button.setContentDescription("Buka laporan lengkap game keluar sendiri");
-            button.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View view) {
-                    showCrashReportDialog(activity);
-                }
-            });
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                    dp(activity, 38), dp(activity, 38), Gravity.TOP | Gravity.LEFT);
-            params.topMargin = dp(activity, 102);
-            params.leftMargin = dp(activity, 8);
-            root.addView(button, params);
-            button.bringToFront();
-        } catch (Throwable ignored) { }
-    }
-
-    private static void showCrashReportDialog(final Activity activity) {
-        try {
-            final String report = CrashReporter.peekReport(activity.getApplicationContext());
-            if (report == null) return;
-            ScrollView scroll = new ScrollView(activity);
-            TextView text = new TextView(activity);
-            text.setText(report);
-            text.setTextSize(10f);
-            text.setTypeface(Typeface.MONOSPACE);
-            text.setTextIsSelectable(true);
-            text.setPadding(dp(activity, 12), dp(activity, 8), dp(activity, 12), dp(activity, 8));
-            scroll.addView(text);
-            new AlertDialog.Builder(activity)
-                    .setTitle("LAPORAN LENGKAP FORCE CLOSE • v17.12")
-                    .setView(scroll)
-                    .setPositiveButton("Salin Semua", new DialogInterface.OnClickListener() {
-                        @Override public void onClick(DialogInterface dialog, int which) {
-                            try {
-                                ClipboardManager clipboard = (ClipboardManager)
-                                        activity.getSystemService(Context.CLIPBOARD_SERVICE);
-                                if (clipboard != null) {
-                                    clipboard.setPrimaryClip(ClipData.newPlainText("Laporan KIC DTP v17.12", report));
-                                    Toast.makeText(activity, "Laporan lengkap disalin", Toast.LENGTH_SHORT).show();
-                                }
-                            } catch (Throwable ignored) { }
-                        }
-                    })
-                    .setNeutralButton("Hapus Laporan", new DialogInterface.OnClickListener() {
-                        @Override public void onClick(DialogInterface dialog, int which) {
-                            try {
-                                CrashReporter.deleteReport(activity.getApplicationContext());
-                                View content = activity.findViewById(android.R.id.content);
-                                if (content instanceof FrameLayout) {
-                                    View entry = ((FrameLayout) content).findViewWithTag(TAG_CRASH_REPORT_BUTTON);
-                                    if (entry != null) ((FrameLayout) content).removeView(entry);
-                                }
-                                Toast.makeText(activity, "Laporan dihapus", Toast.LENGTH_SHORT).show();
-                            } catch (Throwable ignored) { }
-                        }
-                    })
-                    .setNegativeButton("Tutup", null)
-                    .show();
-        } catch (Throwable ignored) { }
-    }
+    // v1.1.4: tombol "!" dan dialog laporan crash DIHAPUS dari game. Laporan dikirim otomatis ke server (CrashUploader)
+    // dan dibaca admin di panel Error & Log.
 
     private static GradientDrawable buttonBackground() {
         GradientDrawable bg = new GradientDrawable();

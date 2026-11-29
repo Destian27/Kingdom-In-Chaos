@@ -246,7 +246,7 @@ final class CrashReporter {
             sb.append("\n== CATATAN AKSES LOG ==\n");
             sb.append("Android dapat membatasi akses aplikasi ke log sistem. Jika logcat kosong/ditolak, "
                     + "bagian Java exception dan ApplicationExitInfo tetap dicoba secara terpisah.\n");
-            sb.append("Laporan ini tidak mengirim data ke server. File disimpan lokal di penyimpanan privat aplikasi.\n");
+            sb.append("Laporan ini dikirim otomatis ke admin (hanya bila pemain sudah masuk akun) lalu dihapus dari perangkat.\n");
         } catch (Throwable error) {
             sb.append("\n[ sebagian laporan gagal disusun: ").append(error).append(" ]\n");
         }

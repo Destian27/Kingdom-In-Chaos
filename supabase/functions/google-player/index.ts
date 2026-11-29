@@ -1,3 +1,6 @@
+// v1.1.4: LOG ERROR otomatis ke tabel game_error_logs (kategori edge_player/auth/database) + aksi report_client_error (laporan crash/error dari APK). Wajib jalankan SQL GABUNGAN v1_1_4 lebih dulu.
+// v1.1.3: SALDO INSTAN ke admin. sync_native_wallet = 1 RPC + 1 siaran REST berisi saldo baru. Wajib jalankan SQL GABUNGAN v1_1_3 lebih dulu.
+// v1.1.1: batas nama pengguna 3–25 karakter dan kata sandi 4–30 karakter (daftar + masuk).
 // v1.1.0: BOS DUNIA. Menambah aksi wb_info, wb_state, wb_start, wb_rank_info, wb_realtime, wb_time, wb_ranks (selebihnya sama dengan v1.0.9,
 // termasuk kode hadiah tamu). Wajib jalankan kingdom-in-chaos-dtp-SQL-GABUNGAN-v1_1_0.sql (BAGIAN 6) lebih dulu.
 // v1.0.9: aksi "ping" (cek server) + Kode Hadiah TANPA LOGIN (aksi redeem_code_guest, per device_id) + klaim tamu dipindah ke akun saat Masuk/Daftar,
@@ -32,6 +35,63 @@ function isObject(value: unknown): value is Record<string, unknown> {
 const service = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
+
+
+// ---------------- v1.1.4: log error untuk panel admin ----------------
+// Tidak pernah menggagalkan permintaan: bila pencatatan gagal (mis. SQL v1_1_4 belum dijalankan) cukup console.error.
+async function logError(
+  category: string, action: string, message: string, status: number | null,
+  extra: { severity?: string; detail?: string; player?: Identity | null; device?: string; version?: string; source?: string } = {},
+) {
+  try {
+    const { error } = await service.rpc("game_log_error", {
+      p_category: category,
+      p_severity: extra.severity ?? "error",
+      p_source: extra.source ?? "google-player",
+      p_action: action,
+      p_status: status,
+      p_message: message,
+      p_detail: extra.detail ?? "",
+      p_player: extra.player?.player_uuid ?? null,
+      p_player_name: extra.player?.name ?? "",
+      p_device: extra.device ?? "",
+      p_version: extra.version ?? "",
+    });
+    if (error) console.error("logError gagal:", error.message);
+  } catch (e) {
+    console.error("logError gagal:", (e as Error).message);
+  }
+}
+
+function classifyServerError(e: Error & { status?: number }): { category: string; severity: string } | null {
+  const status = e.status ?? 400;
+  const msg = String(e.message ?? "");
+  if (status === 401 || status === 403) return { category: "auth", severity: "warning" };
+  if (status >= 500) {
+    const db = /database|sql|rpc|relation|column|schema|violates|permission denied|does not exist|pemeriksaan akun/i.test(msg);
+    return { category: db ? "database" : "edge_player", severity: "error" };
+  }
+  if (status === 404) return { category: "edge_player", severity: "warning" };
+  // Error tak terduga (bug kode) tidak membawa status; kesalahan input pemain (400) tidak dicatat.
+  if (e instanceof TypeError || e instanceof ReferenceError || e instanceof SyntaxError || e instanceof RangeError) {
+    return { category: "edge_player", severity: "error" };
+  }
+  return null;
+}
+
+// Laporan dari APK (crash / error game). Hanya untuk pemain yang sudah masuk (sesi valid) agar tabel tidak bisa dibanjiri orang asing.
+async function reportClientError(identity: Identity, body: Record<string, unknown>) {
+  const kind = body.kind === "crash" ? "crash" : "error";
+  const message = typeof body.message === "string" ? body.message.trim().slice(0, 600) : "";
+  const detail = typeof body.detail === "string" ? body.detail.slice(0, 40000) : "";
+  if (!message && !detail) throw new Error("Laporan kosong.");
+  const device = typeof body.device_id === "string" && /^[A-Za-z0-9-]{16,64}$/.test(body.device_id) ? body.device_id : "";
+  const version = typeof body.app_version === "string" ? body.app_version.slice(0, 40) : "";
+  await logError(kind === "crash" ? "game_crash" : "game_error", String(body.client_action ?? kind).slice(0, 60),
+    message || (kind === "crash" ? "Game keluar sendiri" : "Error game"), null,
+    { source: "apk", detail, player: identity, device, version, severity: kind === "crash" ? "error" : "warning" });
+  return { logged: true };
+}
 
 // Identitas pemain yang dipakai semua aksi. `sub` hanyalah kunci internal tabel (akun baru: "local:<uuid>").
 type Identity = { sub: string; email: string; email_verified: boolean; name: string; picture: string; player_uuid: string };
@@ -141,10 +201,10 @@ async function hashPassword(password: string, salt: Uint8Array, iterations = PAS
 
 function readCredentials(body: Record<string, unknown>) {
   const nickname = typeof body.nickname === "string" ? body.nickname.trim() : "";
-  if (nickname.length < 3 || nickname.length > 32) throw new Error("Nama pengguna harus terdiri dari 3–32 karakter.");
+  if (nickname.length < 3 || nickname.length > 25) throw new Error("Nama pengguna harus terdiri dari 3–25 karakter.");
   if (!/^[\p{L}\p{N} _.-]+$/u.test(nickname)) throw new Error("Nama pengguna hanya boleh memakai huruf, angka, spasi, titik, garis bawah, atau tanda hubung.");
   const password = typeof body.password === "string" ? body.password : "";
-  if (password.length < 4 || password.length > 16) throw new Error("Kata sandi harus 4–16 karakter.");
+  if (password.length < 4 || password.length > 30) throw new Error("Kata sandi harus 4–30 karakter.");
   return { nickname, password };
 }
 const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&");
@@ -194,7 +254,7 @@ async function registerPlayer(body: Record<string, unknown>) {
 async function loginPlayer(body: Record<string, unknown>) {
   const nickname = typeof body.nickname === "string" ? body.nickname.trim() : "";
   const password = typeof body.password === "string" ? body.password : "";
-  if (nickname.length < 3 || nickname.length > 32 || password.length < 4 || password.length > 16) {
+  if (nickname.length < 3 || nickname.length > 25 || password.length < 4 || password.length > 30) {
     throw Object.assign(new Error("Nama pengguna atau kata sandi salah."), { status: 401 });
   }
   const wrong = () => Object.assign(new Error("Nama pengguna atau kata sandi salah."), { status: 401 });
@@ -250,6 +310,38 @@ async function claimPlayerMail(identity: Identity, body: Record<string, unknown>
   }));
 }
 
+// v1.1.3: SALDO INSTAN. Satu panggilan RPC (game_google_sync_wallet) mengerjakan semuanya, lalu saldo baru
+// langsung disiarkan ke admin lewat REST broadcast (1 permintaan HTTP) beserta angkanya, sehingga admin cukup
+// menempelkan saldo ke barisnya tanpa mengambil ulang seluruh daftar pemain. Hanya pemain yang sudah login
+// (sesi valid + akun terdaftar) yang diikuti; tamu tidak pernah sampai ke sini.
+async function broadcastToAdmin(event: string, payload: Record<string, unknown>): Promise<boolean> {
+  try {
+    const res = await fetch(`${SUPABASE_URL}/realtime/v1/api/broadcast`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({ messages: [{ topic: "google-admin-dashboard", event, payload, private: false }] }),
+    });
+    if (res.ok) { await res.arrayBuffer().catch(() => null); return true; }
+    console.warn("REST broadcast ditolak:", res.status, await res.text().catch(() => ""));
+  } catch (error) {
+    console.warn("REST broadcast gagal:", error);
+  }
+  // Cadangan: jalur channel lama (lebih lambat, tetapi tetap sampai).
+  const channel = service.channel("google-admin-dashboard");
+  try {
+    return (await channel.send({ type: "broadcast", event, payload })) === "ok";
+  } catch (error) {
+    console.warn("Broadcast cadangan gagal:", error);
+    return false;
+  } finally {
+    try { await service.removeChannel(channel); } catch (_) { }
+  }
+}
+
 async function syncNativeWallet(identity: Identity, body: Record<string, unknown>) {
   const integer = (key: string, max = 2147483647) => {
     const value = Number(body[key]);
@@ -260,33 +352,25 @@ async function syncNativeWallet(identity: Identity, body: Record<string, unknown
   const crystals = integer("crystals");
   const goblinCoins = integer("goblin_coins");
   const meat = integer("meat", 24);
-  const player = await requireData<any>(service.from("game_google_players")
-    .select("player_uuid,email,last_seen_at").eq("google_sub", identity.sub).single());
-  const prior = await requireData<any>(service.from("game_google_player_native_wallets")
-    .select("coins,crystals,goblin_coins,meat").eq("player_uuid", player.player_uuid).maybeSingle());
-  const changed = !prior || prior.coins !== coins || prior.crystals !== crystals || prior.goblin_coins !== goblinCoins || prior.meat !== meat;
-  const now = new Date().toISOString();
-  const snapshot = await requireData<any>(service.from("game_google_player_native_wallets").upsert({
-    player_uuid: player.player_uuid,
-    coins,
-    crystals,
-    goblin_coins: goblinCoins,
-    meat,
-    client_observed_at: now,
-    server_received_at: now,
-  }, { onConflict: "player_uuid" }).select("player_uuid,coins,crystals,goblin_coins,meat,client_observed_at,server_received_at").single());
-  if (changed) {
-    const { error } = await service.from("game_google_activity").insert({
-      actor_type: "player", player_uuid: player.player_uuid, actor_email: identity.email,
-      action: "native_wallet_observed", details: { coins, crystals, goblin_coins: goblinCoins, meat },
-    });
-    if (error) console.warn("Native wallet activity log failed:", error.message);
+
+  const rpc = await service.rpc("game_google_sync_wallet", {
+    p_google_sub: identity.sub, p_coins: coins, p_crystals: crystals, p_goblin: goblinCoins, p_meat: meat,
+  });
+  if (rpc.error) {
+    if (/does not exist|Could not find the function|schema cache/i.test(rpc.error.message)) {
+      throw new Error("SQL v1.1.3 belum dijalankan di Supabase (fungsi game_google_sync_wallet tidak ada).");
+    }
+    throw Object.assign(new Error(rpc.error.message), { status: /belum terdaftar/i.test(rpc.error.message) ? 403 : 400 });
   }
-  // v17.14.21: APK melapor tiap 2 detik. Dashboard admin hanya dibangunkan bila saldo berubah, atau sebagai
-  // denyut jantung tiap 10 detik (memperbarui last_seen), supaya tidak membanjiri broadcast/tabel.
-  const lastSeen = Date.parse(player.last_seen_at ?? "") || 0;
-  const notify = changed || !prior || Date.now() - lastSeen >= 10000;
-  return { native_wallet: snapshot, authoritative: false, changed, notify };
+  const r = rpc.data as { player_uuid: string; changed: boolean; notify: boolean; last_seen_at: string; wallet: Record<string, unknown> };
+  let broadcast = false;
+  if (r.notify) {
+    broadcast = await broadcastToAdmin("google_player_changed", {
+      player_uuid: r.player_uuid, resource: "wallet", wallet: r.wallet, last_seen_at: r.last_seen_at,
+      changed: r.changed, updated_at: r.last_seen_at,
+    });
+  }
+  return { native_wallet: r.wallet, authoritative: false, changed: r.changed, notify: r.notify, broadcast };
 }
 
 // v17.14.20: hadiah admin masuk otomatis. Layar Surat dihapus di v17.14.19, jadi server sendiri mengklaim
@@ -304,7 +388,9 @@ async function pullRewards(identity: Identity) {
   for (const mail of pending) {
     if (mail.expires_at && Date.parse(mail.expires_at) <= Date.now()) continue;
     const reward = isObject(mail.reward_config) ? mail.reward_config : {};
-    if (!Object.values(reward).some((v) => Number(v) > 0)) continue; // surat tanpa hadiah: tidak perlu klaim
+    // v1.1.2: surat berisi item peralatan (gear) juga harus diklaim, bukan hanya yang bernilai angka > 0.
+    const hasGear = Array.isArray((reward as Record<string, unknown>).gear) && ((reward as Record<string, unknown>).gear as unknown[]).length > 0;
+    if (!hasGear && !Object.entries(reward).some(([k, v]) => k !== "gear" && Number(v) > 0)) continue; // surat tanpa hadiah: tidak perlu klaim
     try {
       await requireData<any>(service.rpc("game_google_claim_player_mail", {
         p_google_sub: identity.sub, p_mail_id: mail.mail_id,
@@ -647,11 +733,14 @@ async function worldBossAction(identity: Identity, action: string, body: Record<
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return fail("Method not allowed", 405);
+  let who: Identity | null = null;
+  let actionName = "";
   try {
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) throw new Error("Konfigurasi server database belum lengkap.");
     const body = await request.json().catch(() => ({}));
     if (!isObject(body)) return fail("Request body tidak valid.");
     const action = String(body.action ?? "");
+    actionName = action;
 
     // Aksi tanpa sesi: daftar & masuk. Hasilnya berisi token sesi untuk permintaan berikutnya.
     if (action === "register" || action === "login") {
@@ -664,7 +753,7 @@ Deno.serve(async (request: Request) => {
     // v1.0.9: cek kesehatan server tanpa sesi. Buka lewat tombol "Test" di Supabase atau curl; harus ok:true.
     if (action === "ping") {
       const checks: Record<string, string> = {};
-      for (const table of ["game_google_players", "game_google_player_credentials", "game_google_player_economy", "game_google_player_mail", "game_reward_codes", "game_reward_code_claims", "game_wb_settings", "game_wb_matches", "game_wb_scores", "game_wb_tickets"]) {
+      for (const table of ["game_google_players", "game_google_player_credentials", "game_google_player_economy", "game_google_player_mail", "game_reward_codes", "game_reward_code_claims", "game_wb_settings", "game_wb_matches", "game_wb_scores", "game_wb_tickets", "game_error_logs"]) {
         const { error } = await service.from(table).select("*", { head: true, count: "exact" }).limit(1);
         checks[table] = error ? `GAGAL: ${error.message}` : "ok";
       }
@@ -676,7 +765,7 @@ Deno.serve(async (request: Request) => {
       const { error: wbError } = await service.rpc("game_wb_view", { p_player: "00000000-0000-0000-0000-000000000000" });
       checks["fungsi game_wb_view"] = wbError ? `GAGAL: ${wbError.message}` : "ok";
       const allOk = Object.values(checks).every((v) => v === "ok");
-      return json({ ok: allOk, data: { version: "1.1.0-bos-dunia", login: "nama pengguna + kata sandi", guest_code: true, bos_dunia: "wb_*", checks } }, allOk ? 200 : 500);
+      return json({ ok: allOk, data: { version: "1.1.4-log-error", login: "nama pengguna + kata sandi", guest_code: true, bos_dunia: "wb_*", checks } }, allOk ? 200 : 500);
     }
     // v1.0.9: Kode Hadiah boleh dipakai TANPA login.
     if (action === "redeem_code_guest") {
@@ -684,6 +773,7 @@ Deno.serve(async (request: Request) => {
     }
 
     const identity = await verifySession(request);
+    who = identity;
     let data: unknown;
     // v17.14.17: aksi baca-saja tidak memperbarui last_seen / tidak membroadcast ke dashboard.
     let readOnlyPoll = false;
@@ -726,7 +816,10 @@ Deno.serve(async (request: Request) => {
       data = await claimPlayerMail(identity, body);
     } else if (action === "sync_native_wallet") {
       data = await syncNativeWallet(identity, body);
-      readOnlyPoll = !(data as { notify?: boolean }).notify;
+      readOnlyPoll = true; // v1.1.3: siaran admin sudah dikirim di dalam syncNativeWallet (tanpa query tambahan).
+    } else if (action === "report_client_error") {
+      data = await reportClientError(identity, body);
+      readOnlyPoll = true; // laporan error tidak dianggap aktivitas pemain
     } else if (action === "get_cave_boss") {
       data = await getCaveBossForPlayer(identity);
       readOnlyPoll = true;
@@ -747,6 +840,12 @@ Deno.serve(async (request: Request) => {
   } catch (error) {
     const e = error as Error & { status?: number };
     console.error("google-player action failed:", e.message);
+    // v1.1.4: catat ke panel admin (kategori terpisah). Kesalahan input pemain biasa (400) tidak dicatat.
+    const kind = classifyServerError(e);
+    if (kind && actionName !== "report_client_error") {
+      await logError(kind.category, actionName || "(tanpa aksi)", e.message || "Permintaan pemain gagal.", e.status ?? 400,
+        { severity: kind.severity, player: who, detail: String(e.stack ?? "").slice(0, 4000) });
+    }
     return fail(e.message || "Permintaan pemain gagal.", e.status ?? 400);
   }
 });

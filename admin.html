@@ -49,6 +49,13 @@ button:disabled{opacity:.55;cursor:wait}
 button.danger{background:#c53030;border-color:#c53030}
 dialog#delPlayerDlg{border:1px solid #f5b5b5;border-radius:14px;max-width:420px;width:92vw;padding:18px}
 dialog#delPlayerDlg::backdrop{background:rgba(0,0,0,.55)}
+dialog#editCodeDlg,dialog#delCodeDlg{border:1px solid #c7d6f2;border-radius:14px;max-width:460px;width:94vw;padding:18px;max-height:92vh;overflow:auto}
+dialog#delCodeDlg{border-color:#f5b5b5}
+dialog#editCodeDlg::backdrop,dialog#delCodeDlg::backdrop{background:rgba(0,0,0,.55)}
+.codeActions{display:flex;flex-direction:column;gap:6px;min-width:110px}
+.codeActions button{width:100%}
+tr.flashRow td{animation:flashRow 1.2s ease-out}
+@keyframes flashRow{from{background:#fff7c2}to{background:transparent}}
 
 .sectionTitle{font-size:18px;color:var(--blue-d);font-weight:800;margin:0 0 6px}
 .safeNote{background:#fff7e6;border:1px solid #f2d28b;border-radius:8px;padding:10px 12px;font-size:13px;color:#6b4a00;margin:10px 0}
@@ -128,6 +135,19 @@ body.dark{background:radial-gradient(1200px 600px at 20% -10%,#1d2f66 0,#0b1226 
  #main{padding:10px 10px 40px}
 }
 @media (prefers-reduced-motion:reduce){#side{transition:none}}
+
+.errBadge{margin-left:auto;background:#d33;color:#fff;border-radius:999px;font-size:11px;font-weight:700;padding:1px 7px}
+.errBadge.hide{display:none}
+#nav button{display:flex;align-items:center}
+.errChips button{display:inline-flex;gap:6px;align-items:center}
+.errChips button.on{outline:2px solid #ffd36a}
+.errChips b{background:rgba(255,255,255,.18);border-radius:999px;padding:0 7px;font-size:12px}
+.errChips b.open{background:#d33;color:#fff}
+.errTag{display:inline-block;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:700;background:#33415c;color:#fff;white-space:nowrap}
+.errTag.edge_player{background:#2f6fd0}.errTag.edge_admin{background:#7b4fd0}.errTag.auth{background:#c98a10}
+.errTag.database{background:#c0392b}.errTag.game_crash{background:#222;border:1px solid #d33}.errTag.game_error{background:#cc6a1c}
+tr.errDone td{opacity:.5}
+pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;font-size:12px;background:rgba(0,0,0,.25);padding:10px;border-radius:8px;margin:6px 0 0}
 </style>
 </head>
 <body>
@@ -161,6 +181,32 @@ body.dark{background:radial-gradient(1200px 600px at 20% -10%,#1d2f66 0,#0b1226 
   <div class="bossActionMsg" id="delPlayerStatus" role="status"></div>
   <div class="two"><button type="button" class="ghost" id="btnDelCancel">Batal</button><button type="button" class="danger" id="btnDelConfirm">Hapus Permanen</button></div>
 </dialog>
+<dialog id="editCodeDlg">
+  <p class="sectionTitle">Edit Kode Hadiah</p>
+  <p class="mini">Perubahan berlaku untuk klaim BERIKUTNYA: pemain yang menukar kode setelah ini langsung mendapat hadiah yang baru. Hadiah yang sudah masuk ke pemain sebelumnya tidak ditarik.</p>
+  <div class="dataGrid">
+    <div><label for="editCodeValue">Kode hadiah</label><input id="editCodeValue" maxlength="40" autocapitalize="characters" autocomplete="off"></div>
+    <div><label for="editCodeMaxUses">Maksimal klaim semua pemain</label><input id="editCodeMaxUses" type="number" min="1" max="10000000"></div>
+    <div><label for="editEyes">Hadiah Mata Event</label><input id="editEyes" type="number" min="0" max="2147483647"></div>
+    <div><label for="editDM">Hadiah Kristal</label><input id="editDM" type="number" min="0" max="2147483647"></div>
+    <div><label for="editCoins">Hadiah Koin</label><input id="editCoins" type="number" min="0" max="2147483647"></div>
+    <div><label for="editGoblin">Hadiah Koin Goblin</label><input id="editGoblin" type="number" min="0" max="2147483647"></div>
+    <div><label for="editStartsAt">Mulai (opsional)</label><input id="editStartsAt" type="datetime-local"></div>
+    <div><label for="editExpiresAt">Berakhir (opsional)</label><input id="editExpiresAt" type="datetime-local"></div>
+  </div>
+  <label for="editCodeReason">Alasan perubahan (wajib)</label><input id="editCodeReason" maxlength="500" autocomplete="off" placeholder="Contoh: hadiah dinaikkan untuk event">
+  <div class="bossActionMsg" id="editCodeStatus" role="status"></div>
+  <div class="two"><button type="button" class="ghost" id="btnEditCodeCancel">Batal</button><button type="button" id="btnEditCodeSave">Simpan perubahan</button></div>
+</dialog>
+<dialog id="delCodeDlg">
+  <p class="sectionTitle" style="color:#c53030">Hapus Kode Hadiah</p>
+  <p class="mini">Kode dihapus PERMANEN dan tidak bisa dipakai lagi. Riwayat klaim kode ini ikut terhapus dari daftar, tetapi hadiah yang sudah masuk ke pemain TIDAK ditarik. Salinan kode tetap tersimpan di log admin.</p>
+  <p><b id="delCodeInfo"></b></p>
+  <label for="delCodeConfirm">Ketik ulang kode untuk konfirmasi</label><input id="delCodeConfirm" autocomplete="off" autocapitalize="characters">
+  <label for="delCodeReason">Alasan (wajib)</label><input id="delCodeReason" maxlength="500" autocomplete="off">
+  <div class="bossActionMsg" id="delCodeStatus" role="status"></div>
+  <div class="two"><button type="button" class="ghost" id="btnDelCodeCancel">Batal</button><button type="button" class="danger" id="btnDelCodeConfirm">Hapus Permanen</button></div>
+</dialog>
 <div id="shell" class="hide">
 <div id="scrim"></div>
 <aside id="side">
@@ -173,6 +219,7 @@ body.dark{background:radial-gradient(1200px 600px at 20% -10%,#1d2f66 0,#0b1226 
     <button type="button" data-go="aktivitas"><i>📜</i>Aktivitas</button>
     <button type="button" data-go="boss"><i>👹</i>Boss Gua</button>
     <button type="button" data-go="event"><i>🛒</i>Event Shop</button>
+    <button type="button" data-go="error"><i>🚨</i>Error &amp; Log<span id="navErrBadge" class="errBadge hide"></span></button>
   </nav>
   <div class="sideFoot"><div class="mini" id="adminWhoami"></div><button type="button" id="btnOut" class="ghost">Keluar</button></div>
 </aside>
@@ -243,7 +290,7 @@ body.dark{background:radial-gradient(1200px 600px at 20% -10%,#1d2f66 0,#0b1226 
       <div class="bossActionMsg" id="rewardCodeStatus" role="status"></div>
       <div class="detailBlock"><p class="sectionTitle">Kode yang sudah dibuat</p>
         <div class="toolbar"><button class="ghost" id="btnRewardCodesRefresh">Muat ulang kode</button></div>
-        <div class="tableWrap"><table style="min-width:760px"><thead><tr><th>Kode</th><th>Hadiah</th><th>Klaim</th><th>Status</th><th>Masa berlaku</th><th>Aksi</th></tr></thead><tbody id="rewardCodeRows"><tr><td colspan="6">Belum dimuat.</td></tr></tbody></table></div>
+        <div class="tableWrap"><table style="min-width:820px"><thead><tr><th>Kode</th><th>Hadiah</th><th>Klaim</th><th>Status</th><th>Masa berlaku</th><th>Aksi</th></tr></thead><tbody id="rewardCodeRows"><tr><td colspan="6">Belum dimuat.</td></tr></tbody></table></div>
       </div>
       <div class="detailBlock"><p class="sectionTitle">Riwayat klaim kode hadiah — siapa yang sudah klaim</p>
         <div class="toolbar"><button class="ghost" id="btnRewardClaimsRefresh">Muat ulang riwayat</button></div>
@@ -339,6 +386,18 @@ body.dark{background:radial-gradient(1200px 600px at 20% -10%,#1d2f66 0,#0b1226 
         </div>
         <div class="safeNote">Integrasi game v16: Android membaca RPC <b>get_active_cave_boss()</b> dan menampilkan banner status event Boss Gua di atas layar game. Ini belum membuat musuh Boss benar-benar spawn atau memulai pertarungan: source native C++ dan scene/asset Cave Boss tidak tersedia dalam paket game yang diberikan. Boss ID, HP, difficulty, durasi, dan reward belum dipetakan ke sistem pertarungan native.</div>
       </div></section>
+  <section class="page hide" id="page-error"><div class="card" id="errorLogCard">
+      <p class="sectionTitle">Error &amp; Log — per kategori</p>
+      <p class="mini">Dicatat otomatis oleh Edge Function (google-player &amp; game-admin) dan laporan crash/error dari game. Error yang sama berturut-turut digabung (kolom Jumlah). Log lebih dari 30 hari dibuang otomatis. Kesalahan input biasa pemain (mis. kata sandi kurang panjang) tidak dicatat.</p>
+      <div class="chips errChips" id="errCats"></div>
+      <div class="toolbar"><button id="btnErrRefresh">Muat ulang</button>
+        <label class="chk" style="flex:1;min-width:150px"><input type="checkbox" id="errOnlyOpen"> Belum selesai saja</label>
+        <input id="errSearch" type="search" placeholder="Cari pesan / aksi / pemain" aria-label="Cari log" style="flex:2;min-width:160px">
+        <span class="mini" id="errStatus">Belum dimuat.</span></div>
+      <div class="toolbar"><button class="ghost" id="btnErrResolveCat">Tandai kategori ini selesai</button><button class="ghost" id="btnErrDeleteCat">Hapus yang selesai (kategori ini)</button><button class="ghost" id="btnErrDeleteAll">Hapus SEMUA log</button></div>
+      <div class="tableWrap"><table style="min-width:900px"><thead><tr><th>Terakhir</th><th>Kategori</th><th>Sumber / Aksi</th><th>Pesan</th><th>Pemain</th><th>Jml</th><th>Aksi</th></tr></thead><tbody id="errRows"><tr><td colspan="7">Belum dimuat.</td></tr></tbody></table></div>
+      <div class="safeNote">Catatan: log mentah Supabase (halaman Logs di dashboard Supabase) tetap bisa dipakai untuk melihat permintaan yang ditolak gerbang Supabase sebelum sampai ke function (mis. 401 karena kunci/JWT salah). Halaman ini mencatat error yang SAMPAI ke function dan laporan dari game.</div>
+    </div></section>
   <section class="page hide" id="page-event"><div class="card" id="eventStoreAdminCard">
         <p class="sectionTitle">Event Shop — Toko Mata Event</p>
         <p class="mini">Atur katalog toko seperti gambar: nama item, ikon, harga Mata Event, waktu mulai/berakhir, dan pengulangan. Waktu memakai WIB (Asia/Jakarta).</p>
@@ -396,7 +455,8 @@ const PAGES = {
   surat: ["Surat Hadiah", "Kirim hadiah ke kotak surat pemain"],
   aktivitas: ["Aktivitas", "Riwayat admin dan pemain"],
   boss: ["Boss Gua", "Jadwal dan panggilan Boss"],
-  event: ["Event Shop", "Katalog toko event"]
+  event: ["Event Shop", "Katalog toko event"],
+  error: ["Error & Log", "Error server dan game, dipisah per kategori"]
 };
 let dashboardOpen = false, dashboardLoading = false, currentPage = "maintenance";
 function goPage(name) {
@@ -410,6 +470,7 @@ function goPage(name) {
   try { history.replaceState(null, "", "#" + name); } catch (e) {}
   window.scrollTo(0, 0);
   if (name !== "maintenance" && !dashboardOpen && typeof openPlayerDashboard === "function") openPlayerDashboard();
+  else if (name === "error" && dashboardOpen && typeof loadErrorLogs === "function") loadErrorLogs().catch(() => {});
 }
 function showPanel() {
   $("boot").classList.add("hide"); $("login").classList.add("hide");
@@ -590,12 +651,37 @@ async function withAdminButton(buttonId, messageId, work) {
 function switchAdminPage(showData) { goPage(showData ? "pemain" : "maintenance"); }
 function stopAdminRealtime() {
   if (adminRefreshTimer) { clearInterval(adminRefreshTimer); adminRefreshTimer = null; }
+  if (adminRenderTimer) { clearInterval(adminRenderTimer); adminRenderTimer = null; }
   if (adminRealtimeClient && adminRealtimeChannel) {
     adminRealtimeClient.removeChannel(adminRealtimeChannel).catch(() => {});
   }
   adminRealtimeChannel = null;
   adminDashboardStarted = false;
 }
+// v1.1.3: saldo pemain dipasang LANGSUNG dari siaran (tanpa ambil ulang daftar) sehingga perubahan
+// (mis. beli senjata 60 Koin: 380 -> 320) tampil seketika. Siaran jenis lain tetap memuat ulang data terkait.
+let activityDebounce = null;
+function scheduleActivityRefresh() {
+  if (activityDebounce) return;
+  activityDebounce = setTimeout(() => { activityDebounce = null; loadGoogleActivity().catch(() => {}); }, 700);
+}
+function handleAdminBroadcast(p) {
+  if (p.resource === "wallet" && p.player_uuid && p.wallet) {
+    const row = playersCache.find(x => x.player_uuid === p.player_uuid);
+    if (row) {
+      row.native_wallet = Object.assign({}, row.native_wallet || {}, p.wallet);
+      if (p.last_seen_at) row.last_seen_at = p.last_seen_at;
+      lastWalletFlash = p.changed ? p.player_uuid : null;
+      renderPlayers();
+      if (p.changed) scheduleActivityRefresh();
+      return;
+    }
+  }
+  const jobs = [loadGooglePlayers(), loadPlayerMail(), loadGoogleActivity(), loadRewardClaims()];
+  if (/reward_code/.test(String(p.resource || ""))) jobs.push(loadRewardCodes());
+  Promise.allSettled(jobs);
+}
+let lastWalletFlash = null, adminRenderTimer = null;
 async function startAdminRealtime() {
   if (adminDashboardStarted) return;
   adminDashboardStarted = true;
@@ -604,9 +690,7 @@ async function startAdminRealtime() {
       auth: { persistSession: false, autoRefreshToken: false }
     });
     adminRealtimeChannel = adminRealtimeClient.channel("google-admin-dashboard")
-      .on("broadcast", { event: "google_player_changed" }, async () => {
-        await Promise.allSettled([loadGooglePlayers(), loadPlayerMail(), loadGoogleActivity(), loadRewardClaims()]);
-      })
+      .on("broadcast", { event: "google_player_changed" }, msg => handleAdminBroadcast((msg && msg.payload) || {}))
       .subscribe(status => {
         admin$("googleRealtimeStatus").textContent = "Realtime: " + status;
       });
@@ -618,7 +702,9 @@ async function startAdminRealtime() {
     if (dashboardOpen && currentPage !== "maintenance" && creds) {
       Promise.allSettled([loadGooglePlayers(), loadPlayerMail(), loadGoogleActivity(), loadRewardClaims()]);
     }
-  }, 15000);
+  }, 10000);
+  // Status Online kedaluwarsa sendiri bila pemain berhenti melapor.
+  adminRenderTimer = setInterval(() => { if (dashboardOpen && playersCache.length && currentPage === "pemain") { lastWalletFlash = null; renderPlayers(); } }, 5000);
 }
 async function openPlayerDashboard() {
   if (dashboardLoading) return;
@@ -630,7 +716,7 @@ async function openPlayerDashboard() {
     await Promise.all([loadGooglePlayers(), loadRewardCodes(), loadRewardClaims(), loadPlayerMail(), loadGoogleActivity()]);
     dashboardOpen = true;
     await startAdminRealtime();
-    await Promise.allSettled([loadCaveBossAdmin(), loadEventStoreAdmin()]);
+    await Promise.allSettled([loadCaveBossAdmin(), loadEventStoreAdmin(), loadErrorLogs(true)]);
   } catch (e) {
     admin$("googlePlayersStatus").textContent = e.message;
     admin$("playerMailStatus").textContent = e.message;
@@ -652,7 +738,7 @@ function playerWallet(p) {
   const e = useNative ? p.native_wallet : (p.economy || p.native_wallet || {});
   return e;
 }
-function isOnline(p) { const t = p.last_seen_at ? new Date(p.last_seen_at).getTime() : 0; return !!t && Date.now() - t < 120000; }
+function isOnline(p) { const t = p.last_seen_at ? new Date(p.last_seen_at).getTime() : 0; return !!t && Date.now() - t < 30000; } // v1.1.3: game melapor tiap <=10 dtk
 function renderPlayers() {
   const q = (admin$("playerSearch").value || "").trim().toLowerCase();
   const sort = admin$("playerSort").value;
@@ -670,7 +756,7 @@ function renderPlayers() {
     const e = playerWallet(p);
     const avatar = safeImageUrl(p.avatar_url);
     const avatarHtml = avatar ? `<img src="${escapeHtml(avatar)}" alt="Avatar Google" loading="lazy" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px">` : "";
-    return `<tr><td>${i + 1}</td><td>${avatarHtml}<b>${escapeHtml(p.nickname || p.google_name || "Belum dibuat")}</b></td><td><b>${escapeHtml(p.player_id ?? "-")}</b></td><td class="num">${fmtNum(e.coins)}</td><td class="num"><b>${fmtNum(e.crystals)}</b></td><td class="num">${fmtNum(e.goblin_coins)}</td><td class="num">${fmtNum(e.meat)}/24</td><td>${escapeHtml(p.email || "-")}${p.email_verified ? "" : '<br><span class="mini">Belum terverifikasi</span>'}</td><td>${isOnline(p) ? "<b>Online</b>" : "Terakhir: " + escapeHtml(formatDate(p.last_seen_at))}</td><td><button type="button" class="ghost mailToPlayer" data-email="${escapeHtml(p.email || "")}">Kirim Surat</button> <button type="button" class="danger delPlayerBtn" data-uuid="${escapeHtml(p.player_uuid || "")}">Hapus Akun</button></td></tr>`;
+    return `<tr${lastWalletFlash && p.player_uuid === lastWalletFlash ? ' class="flashRow"' : ''}><td>${i + 1}</td><td>${avatarHtml}<b>${escapeHtml(p.nickname || p.google_name || "Belum dibuat")}</b></td><td><b>${escapeHtml(p.player_id ?? "-")}</b></td><td class="num">${fmtNum(e.coins)}</td><td class="num"><b>${fmtNum(e.crystals)}</b></td><td class="num">${fmtNum(e.goblin_coins)}</td><td class="num">${fmtNum(e.meat)}/24</td><td>${escapeHtml(p.email || "-")}${p.email_verified ? "" : '<br><span class="mini">Belum terverifikasi</span>'}</td><td>${isOnline(p) ? "<b>Online</b>" : "Terakhir: " + escapeHtml(formatDate(p.last_seen_at))}</td><td><button type="button" class="ghost mailToPlayer" data-email="${escapeHtml(p.email || "")}">Kirim Surat</button> <button type="button" class="danger delPlayerBtn" data-uuid="${escapeHtml(p.player_uuid || "")}">Hapus Akun</button></td></tr>`;
   }).join("") : `<tr><td colspan="10">${all.length ? "Tidak ada pemain yang cocok dengan pencarian." : "Belum ada pemain Google. Pemain akan tampil otomatis setelah login Google dan menyelesaikan profil."}</td></tr>`;
   admin$("googlePlayerRows").querySelectorAll(".delPlayerBtn").forEach(btn => btn.onclick = () => {
     const p = playersCache.find(x => x.player_uuid === btn.getAttribute("data-uuid")); if (p) openDeletePlayer(p);
@@ -708,23 +794,31 @@ function formatRewardConfig(r) {
     .filter(([k]) => Number(r[k]) > 0).map(([k,l]) => `${l} ${Number(r[k]).toLocaleString("id-ID")}`);
   return parts.length ? parts.join(" • ") : "-";
 }
+let rewardCodesCache = [];
 async function loadRewardCodes() {
   const rows = admin$("rewardCodeRows");
   rows.innerHTML = `<tr><td colspan="6">Memuat kode hadiah...</td></tr>`;
   try {
     const codes = await gameAdminRequest("list_reward_codes");
+    rewardCodesCache = Array.isArray(codes) ? codes : [];
     rows.innerHTML = codes.length ? codes.map(c => `<tr>
       <td><b>${escapeHtml(c.code)}</b><br><button type="button" class="ghost copyRewardCode" data-code="${escapeHtml(c.code)}">Salin kode</button></td>
       <td>${escapeHtml(formatRewardConfig(c.reward_config))}</td>
       <td>${escapeHtml(c.uses_count ?? 0)} / ${escapeHtml(c.max_uses ?? 0)}</td>
       <td>${c.enabled ? "Aktif" : "Nonaktif"}</td>
       <td>${escapeHtml(formatDate(c.starts_at))}<br>${escapeHtml(formatDate(c.expires_at))}</td>
-      <td><button type="button" class="${c.enabled ? "ghost" : ""} toggleRewardCode" data-id="${escapeHtml(c.code_id)}" data-enabled="${c.enabled ? "false" : "true"}">${c.enabled ? "Nonaktifkan" : "Aktifkan"}</button></td>
+      <td><div class="codeActions"><button type="button" class="${c.enabled ? "ghost" : ""} toggleRewardCode" data-id="${escapeHtml(c.code_id)}" data-enabled="${c.enabled ? "false" : "true"}">${c.enabled ? "Nonaktifkan" : "Aktifkan"}</button><button type="button" class="ghost editRewardCode" data-id="${escapeHtml(c.code_id)}">Edit</button><button type="button" class="danger delRewardCode" data-id="${escapeHtml(c.code_id)}">Hapus</button></div></td>
     </tr>`).join("") : `<tr><td colspan="6">Belum ada kode hadiah.</td></tr>`;
     rows.querySelectorAll(".copyRewardCode").forEach(btn => btn.onclick = async () => {
       const code = btn.getAttribute("data-code") || "";
       try { await navigator.clipboard.writeText(code); admin$("rewardCodeStatus").textContent = `Kode ${code} berhasil disalin.`; }
       catch { admin$("rewardCodeStatus").textContent = `Salin manual kode: ${code}`; }
+    });
+    rows.querySelectorAll(".editRewardCode").forEach(btn => btn.onclick = () => {
+      const c = rewardCodesCache.find(x => x.code_id === btn.getAttribute("data-id")); if (c) openEditRewardCode(c);
+    });
+    rows.querySelectorAll(".delRewardCode").forEach(btn => btn.onclick = () => {
+      const c = rewardCodesCache.find(x => x.code_id === btn.getAttribute("data-id")); if (c) openDeleteRewardCode(c);
     });
     rows.querySelectorAll(".toggleRewardCode").forEach(btn => btn.onclick = async () => {
       const enabled = btn.getAttribute("data-enabled") === "true";
@@ -736,6 +830,77 @@ async function loadRewardCodes() {
     });
   } catch (e) { rows.innerHTML = `<tr><td colspan="6">${escapeHtml(e.message)}</td></tr>`; }
 }
+// v1.1.3: Edit & Hapus Kode Hadiah.
+function isoToLocalInput(iso) {
+  if (!iso) return "";
+  const d = new Date(iso); if (isNaN(d.getTime())) return "";
+  const p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+let editCodeTarget = null, delCodeTarget = null;
+function openEditRewardCode(c) {
+  editCodeTarget = c;
+  const r = c.reward_config || {};
+  admin$("editCodeValue").value = c.code || "";
+  admin$("editCodeMaxUses").value = c.max_uses ?? 1;
+  admin$("editEyes").value = Number(r.event_eyes || 0);
+  admin$("editDM").value = Number(r.crystals || 0);
+  admin$("editCoins").value = Number(r.coins || 0);
+  admin$("editGoblin").value = Number(r.goblin_coins || 0);
+  admin$("editStartsAt").value = isoToLocalInput(c.starts_at);
+  admin$("editExpiresAt").value = isoToLocalInput(c.expires_at);
+  admin$("editCodeReason").value = ""; admin$("editCodeStatus").textContent = "";
+  admin$("editCodeDlg").showModal();
+}
+admin$("btnEditCodeCancel").onclick = () => admin$("editCodeDlg").close();
+admin$("btnEditCodeSave").onclick = async () => {
+  const st = admin$("editCodeStatus"), btn = admin$("btnEditCodeSave");
+  if (!editCodeTarget) return;
+  const reason = admin$("editCodeReason").value.trim();
+  if (reason.length < 4) { st.textContent = "Alasan wajib diisi (minimal 4 karakter)."; return; }
+  btn.disabled = true; st.textContent = "Menyimpan perubahan...";
+  try {
+    // Pertahankan kunci hadiah lain di kode (mis. daging); hanya empat kolom form yang ditimpa.
+    const reward = Object.assign({}, editCodeTarget.reward_config || {}, {
+      coins: Number(admin$("editCoins").value || 0), crystals: Number(admin$("editDM").value || 0),
+      goblin_coins: Number(admin$("editGoblin").value || 0), event_eyes: Number(admin$("editEyes").value || 0),
+    });
+    await gameAdminRequest("update_reward_code", {
+      code_id: editCodeTarget.code_id, code: admin$("editCodeValue").value.trim().toUpperCase(), reward_config: reward,
+      max_uses: Number(admin$("editCodeMaxUses").value || 1),
+      starts_at: localDateTimeToIso("editStartsAt"), expires_at: localDateTimeToIso("editExpiresAt"), reason,
+    });
+    admin$("editCodeDlg").close();
+    admin$("rewardCodeStatus").textContent = `Kode ${editCodeTarget.code} berhasil diubah. Klaim berikutnya memakai hadiah yang baru.`;
+    editCodeTarget = null;
+    await loadRewardCodes(); refreshActivityQuietly();
+  } catch (e) { st.textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+function openDeleteRewardCode(c) {
+  delCodeTarget = c;
+  admin$("delCodeInfo").textContent = `${c.code} • ${formatRewardConfig(c.reward_config)} • sudah diklaim ${c.uses_count ?? 0} kali`;
+  admin$("delCodeConfirm").value = ""; admin$("delCodeReason").value = ""; admin$("delCodeStatus").textContent = "";
+  admin$("delCodeDlg").showModal();
+}
+admin$("btnDelCodeCancel").onclick = () => admin$("delCodeDlg").close();
+admin$("btnDelCodeConfirm").onclick = async () => {
+  const st = admin$("delCodeStatus"), btn = admin$("btnDelCodeConfirm");
+  if (!delCodeTarget) return;
+  const typed = admin$("delCodeConfirm").value.trim().toUpperCase();
+  if (typed !== delCodeTarget.code) { st.textContent = "Kode yang diketik tidak cocok."; return; }
+  const reason = admin$("delCodeReason").value.trim();
+  if (reason.length < 4) { st.textContent = "Alasan wajib diisi (minimal 4 karakter)."; return; }
+  btn.disabled = true; st.textContent = "Menghapus kode...";
+  try {
+    const res = await gameAdminRequest("delete_reward_code", { code_id: delCodeTarget.code_id, confirm_code: typed, reason });
+    admin$("delCodeDlg").close();
+    admin$("rewardCodeStatus").textContent = `Kode ${res.code} dihapus (${res.claims_removed} riwayat klaim ikut terhapus).`;
+    delCodeTarget = null;
+    await Promise.all([loadRewardCodes(), loadRewardClaims()]); refreshActivityQuietly();
+  } catch (e) { st.textContent = e.message; }
+  finally { btn.disabled = false; }
+};
 // v1.0.9: riwayat klaim kode (akun tersimpan permanen; klaim tanpa login tampil sebagai Tamu sampai perangkatnya masuk).
 async function loadRewardClaims() {
   const rows = admin$("rewardClaimRows");
@@ -761,7 +926,7 @@ const ACTIVITY_LABELS = {
   reward_code_claimed: "Pemain menukar kode hadiah", mail_claimed: "Pemain mengklaim Surat",
   native_wallet_observed: "Saldo game berubah (terpantau)",
   mail_sent: "Admin mengirim Surat", reward_code_created: "Admin membuat kode hadiah",
-  reward_code_enabled: "Admin mengaktifkan kode hadiah", reward_code_disabled: "Admin menonaktifkan kode hadiah",
+  reward_code_enabled: "Admin mengaktifkan kode hadiah", reward_code_updated: "Admin mengubah kode hadiah", reward_code_deleted: "Admin menghapus kode hadiah", reward_code_disabled: "Admin menonaktifkan kode hadiah",
   admin_save_cave_boss_schedule: "Admin menyimpan jadwal Boss Gua", admin_trigger_cave_boss_now: "Admin memanggil Boss Gua sekarang",
   admin_clear_cave_boss_override: "Admin menghentikan override Boss Gua", admin_save_event_store: "Admin menyimpan Event Shop",
   maintenance_on: "Admin mengaktifkan maintenance", maintenance_off: "Admin menonaktifkan maintenance"
@@ -859,6 +1024,110 @@ admin$("btnCreateRewardCode").onclick = async () => {
 };
 
 
+
+
+// ---------------- v1.1.4: Error & Log per kategori ----------------
+const ERR_LABELS = { edge_player: "Edge: Pemain", edge_admin: "Edge: Admin", auth: "Login / Sesi", database: "Database", game_crash: "Game Crash", game_error: "Error Game" };
+let errCategory = "", errRowsCache = [], errCounts = {}, errTimer = null;
+function updateErrBadge() {
+  const open = Object.values(errCounts).reduce((t, c) => t + (c.open || 0), 0);
+  const b = admin$("navErrBadge");
+  if (!b) return;
+  b.textContent = open > 99 ? "99+" : String(open);
+  b.classList.toggle("hide", open === 0);
+}
+function renderErrCats() {
+  const total = Object.values(errCounts).reduce((t, c) => ({ total: t.total + c.total, open: t.open + c.open }), { total: 0, open: 0 });
+  const chip = (key, label, c) => `<button type="button" class="${errCategory === key ? "on" : "ghost"}" data-cat="${key}">${label} <b class="${c.open ? "open" : ""}">${c.open}</b><span class="mini">/${c.total}</span></button>`;
+  admin$("errCats").innerHTML = chip("", "Semua", total) + Object.keys(ERR_LABELS).map(k => chip(k, ERR_LABELS[k], errCounts[k] || { total: 0, open: 0 })).join("");
+  admin$("errCats").querySelectorAll("button").forEach(b => b.onclick = () => { errCategory = b.dataset.cat; loadErrorLogs(); });
+  const named = errCategory ? ERR_LABELS[errCategory] : "semua kategori";
+  admin$("btnErrResolveCat").textContent = errCategory ? `Tandai "${named}" selesai` : "Tandai semua selesai";
+  admin$("btnErrDeleteCat").textContent = errCategory ? `Hapus yang selesai ("${named}")` : "Hapus yang selesai (semua)";
+}
+function renderErrRows() {
+  const q = (admin$("errSearch").value || "").trim().toLowerCase();
+  const list = errRowsCache.filter(r => !q || [r.message, r.action, r.source, r.player_name, r.app_version].some(v => String(v ?? "").toLowerCase().includes(q)));
+  admin$("errRows").innerHTML = list.length ? list.map(r => `<tr class="${r.resolved ? "errDone" : ""}" data-id="${r.id}">
+    <td>${escapeHtml(formatDate(r.last_at))}${r.occurrences > 1 ? `<div class="mini">pertama: ${escapeHtml(formatDate(r.created_at))}</div>` : ""}</td>
+    <td><span class="errTag ${escapeHtml(r.category)}">${escapeHtml(ERR_LABELS[r.category] || r.category)}</span></td>
+    <td><b>${escapeHtml(r.source || "-")}</b><div class="mini">${escapeHtml(r.action || "")}${r.status_code ? " • HTTP " + r.status_code : ""}</div></td>
+    <td>${escapeHtml(r.message)}${r.app_version ? `<div class="mini">APK ${escapeHtml(r.app_version)}</div>` : ""}</td>
+    <td>${escapeHtml(r.player_name || "-")}</td>
+    <td><b>${fmtNum(r.occurrences)}</b></td>
+    <td style="white-space:nowrap"><button class="ghost errDetailBtn" data-id="${r.id}">Detail</button> <button class="ghost errResolveBtn" data-id="${r.id}" data-r="${r.resolved ? "0" : "1"}">${r.resolved ? "Buka lagi" : "Selesai"}</button> <button class="ghost errDelBtn" data-id="${r.id}">Hapus</button></td>
+  </tr>`).join("") : `<tr><td colspan="7">${errRowsCache.length ? "Tidak ada log yang cocok dengan pencarian." : "Tidak ada log di kategori ini. 👍"}</td></tr>`;
+  const tb = admin$("errRows");
+  tb.querySelectorAll(".errDetailBtn").forEach(b => b.onclick = () => toggleErrDetail(Number(b.dataset.id), b));
+  tb.querySelectorAll(".errResolveBtn").forEach(b => b.onclick = () => errAction("resolve_error_logs", { ids: [Number(b.dataset.id)], resolved: b.dataset.r === "1" }));
+  tb.querySelectorAll(".errDelBtn").forEach(b => b.onclick = () => { if (confirm("Hapus log ini?")) errAction("delete_error_logs", { ids: [Number(b.dataset.id)] }); });
+}
+async function toggleErrDetail(id, btn) {
+  const row = admin$("errRows").querySelector(`tr[data-id="${id}"]`);
+  if (!row) return;
+  const next = row.nextElementSibling;
+  if (next && next.classList.contains("errDetailRow")) { next.remove(); return; }
+  btn.disabled = true;
+  try {
+    const r = await gameAdminRequest("get_error_log", { id });
+    const lines = [
+      `ID log: ${r.id}`, `Kategori: ${ERR_LABELS[r.category] || r.category}`, `Sumber: ${r.source} • Aksi: ${r.action}${r.status_code ? " • HTTP " + r.status_code : ""}`,
+      `Pemain: ${r.player_name || "-"} ${r.player_uuid || ""}`, `Perangkat: ${r.device_id || "-"} • APK: ${r.app_version || "-"}`,
+      `Pertama: ${formatDate(r.created_at)} • Terakhir: ${formatDate(r.last_at)} • Jumlah: ${r.occurrences}`, "", r.message, "", r.detail || "(tanpa detail)"
+    ].join("\n");
+    const tr = document.createElement("tr");
+    tr.className = "errDetailRow";
+    tr.innerHTML = `<td colspan="7"><pre class="errDetail"></pre><button class="ghost errCopy" type="button">Salin</button></td>`;
+    tr.querySelector("pre").textContent = lines;
+    tr.querySelector(".errCopy").onclick = async () => { try { await navigator.clipboard.writeText(lines); tr.querySelector(".errCopy").textContent = "Tersalin ✓"; } catch { tr.querySelector(".errCopy").textContent = "Gagal menyalin"; } };
+    row.after(tr);
+  } catch (e) { admin$("errStatus").textContent = e.message; }
+  finally { btn.disabled = false; }
+}
+async function errAction(action, payload) {
+  try {
+    const res = await gameAdminRequest(action, payload);
+    admin$("errStatus").textContent = res.deleted != null ? `${res.deleted} log dihapus.` : `${res.updated} log diperbarui.`;
+    await loadErrorLogs(true);
+  } catch (e) { admin$("errStatus").textContent = e.message; }
+}
+async function loadErrorLogs(keepStatus) {
+  const status = admin$("errStatus");
+  if (!status) return;
+  if (!keepStatus) status.textContent = "Memuat log...";
+  try {
+    const res = await gameAdminRequest("list_error_logs", { category: errCategory || undefined, only_open: admin$("errOnlyOpen").checked, limit: 200 });
+    errRowsCache = Array.isArray(res.rows) ? res.rows : [];
+    errCounts = res.counts || {};
+    renderErrCats(); renderErrRows(); updateErrBadge();
+    if (!keepStatus) status.textContent = `${errRowsCache.length} log ditampilkan (${errCategory ? ERR_LABELS[errCategory] : "semua kategori"}).`;
+  } catch (e) {
+    status.textContent = /game_error_logs|game_log_error|Operasi database gagal/i.test(e.message)
+      ? "Tabel log belum ada: jalankan SQL GABUNGAN v1_1_4 di Supabase lebih dulu. (" + e.message + ")" : e.message;
+    admin$("errRows").innerHTML = `<tr><td colspan="7">${escapeHtml(status.textContent)}</td></tr>`;
+  }
+}
+admin$("btnErrRefresh").onclick = () => loadErrorLogs();
+admin$("errOnlyOpen").onchange = () => loadErrorLogs();
+admin$("errSearch").oninput = renderErrRows;
+admin$("btnErrResolveCat").onclick = () => {
+  if (errCategory) errAction("resolve_error_logs", { category: errCategory, resolved: true });
+  else errAction("resolve_error_logs", { ids: errRowsCache.filter(r => !r.resolved).map(r => r.id), resolved: true });
+};
+admin$("btnErrDeleteCat").onclick = () => {
+  if (!confirm("Hapus semua log yang sudah ditandai selesai" + (errCategory ? ` di "${ERR_LABELS[errCategory]}"` : "") + "?")) return;
+  errAction("delete_error_logs", errCategory ? { category: errCategory, only_resolved: true } : { all: true, only_resolved: true });
+};
+admin$("btnErrDeleteAll").onclick = () => {
+  if (!confirm("Hapus SEMUA log error (semua kategori)? Tidak bisa dibatalkan.")) return;
+  errAction("delete_error_logs", { all: true });
+};
+// Segarkan otomatis tiap 15 detik selama halaman ini terbuka; lencana merah di menu dicek tiap 60 detik.
+errTimer = setInterval(() => {
+  if (!creds || !dashboardOpen) return;
+  if (currentPage === "error") loadErrorLogs(true).catch(() => {});
+}, 15000);
+setInterval(() => { if (creds && dashboardOpen && currentPage !== "error") gameAdminRequest("list_error_logs", { limit: 1, only_open: true }).then(r => { errCounts = r.counts || errCounts; updateErrBadge(); }).catch(() => {}); }, 60000);
 
 // ---------------- In-game Surat: mail is not sent as an email ----------------
 async function loadPlayerMail() {

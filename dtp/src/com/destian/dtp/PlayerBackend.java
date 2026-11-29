@@ -96,6 +96,7 @@ public final class PlayerBackend {
         String name = profile == null ? "" : profile.optString("nickname", "");
         if (name.isEmpty() && nickname != null) name = nickname.trim();
         prefs.edit().putString(KEY_TOKEN, token).putString(KEY_NAME, name).apply();
+        CrashUploader.uploadPendingAsync(context); // v1.1.4: kirim laporan crash yang tertunda sejak sebelum login
         return result;
     }
 
@@ -185,6 +186,20 @@ public final class PlayerBackend {
     public JSONObject worldBoss(String action, JSONObject params) throws IOException {
         if (action == null || !action.matches("wb_[a-z_]{3,16}")) throw new IOException("Aksi Bos Dunia tidak valid.");
         return requestSavedAccount(action, params == null ? new JSONObject() : params);
+    }
+
+    /** v1.1.4: kirim laporan crash/error game ke admin (panel Error & Log). Butuh akun yang sedang masuk. */
+    public void reportClientError(String kind, String message, String detail, String clientAction, String appVersion) throws IOException {
+        JSONObject body = new JSONObject();
+        try {
+            body.put("kind", "crash".equals(kind) ? "crash" : "error");
+            body.put("message", message == null ? "" : message);
+            body.put("detail", detail == null ? "" : detail);
+            body.put("client_action", clientAction == null ? "" : clientAction);
+            body.put("app_version", appVersion == null ? "" : appVersion);
+            body.put("device_id", getDeviceId());
+        } catch (JSONException e) { throw new IOException("Tidak dapat menyiapkan laporan error.", e); }
+        requestSavedAccount("report_client_error", body);
     }
 
     /** Claim a single mail item. The server atomically credits the wallet once. */

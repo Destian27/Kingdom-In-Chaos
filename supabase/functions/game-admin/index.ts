@@ -1,3 +1,5 @@
+// v1.1.4: LOG ERROR per kategori. Aksi baru: list_error_logs, get_error_log, resolve_error_logs, delete_error_logs. Error function ini sendiri juga dicatat otomatis. Wajib jalankan SQL GABUNGAN v1_1_4 lebih dulu.
+// v1.1.3: Edit Kode Hadiah (update_reward_code) + Hapus Kode Hadiah (delete_reward_code); siaran admin lewat REST (lebih cepat).
 // v1.1.0: BOS DUNIA di panel admin. Aksi baru: get_world_boss_admin, save_world_boss_settings, world_boss_open_now, world_boss_end_now.
 // (Tombol/halaman admin HTML untuk aksi ini belum ada; aksi bisa dipanggil lewat Test/curl, lihat CHANGELOG-V1.1.0-BOS-DUNIA.md.)
 // v17.14.8: tidak ada perubahan perilaku dibanding v17.14.2. Hadiah admin diklaim dari tombol Bakat -> Hub Online di game.
@@ -58,6 +60,22 @@ async function publishRealtimeBroadcast(
   event: string,
   payload: Record<string, unknown>,
 ): Promise<boolean> {
+  // v1.1.3: REST broadcast (satu permintaan HTTP) jauh lebih cepat daripada membuat + berlangganan channel.
+  try {
+    const res = await fetch(`${SUPABASE_URL}/realtime/v1/api/broadcast`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({ messages: [{ topic, event, payload, private: false }] }),
+    });
+    if (res.ok) { await res.arrayBuffer().catch(() => null); return true; }
+    console.warn(`REST broadcast ditolak (${topic}/${event}):`, res.status);
+  } catch (error) {
+    console.warn(`REST broadcast gagal (${topic}/${event}):`, error);
+  }
   const channel = service.channel(topic);
   try {
     const status = await channel.send({ type: "broadcast", event, payload });
@@ -418,20 +436,45 @@ async function listGooglePlayers() {
   };
 }
 
-function validateRewardConfig(raw: unknown) {
+// v1.1.2: item peralatan surat = [{ index: 1..999, quality: 0..5, count: 1..99 }], maks. 10 jenis.
+// quality 4 = kuning (jingga), 5 = merah (asumsi dari pola data; verifikasi di game). 0 = bawaan item.
+function validateGear(raw: unknown): Array<{ index: number; quality: number; count: number }> {
+  if (!Array.isArray(raw)) throw new Error("Item peralatan harus berupa daftar.");
+  if (raw.length > 10) throw new Error("Maksimal 10 jenis item peralatan per surat.");
+  const merged = new Map<string, { index: number; quality: number; count: number }>();
+  for (const g of raw) {
+    if (!isObject(g)) throw new Error("Item peralatan tidak valid.");
+    const index = Number(g.index), quality = Number(g.quality ?? 0), count = Number(g.count ?? 1);
+    if (!Number.isInteger(index) || index < 1 || index > 999) throw new Error("Index item peralatan harus 1–999.");
+    if (!Number.isInteger(quality) || quality < 0 || quality > 5) throw new Error("Kualitas item peralatan harus 0–5.");
+    if (!Number.isInteger(count) || count < 1 || count > 99) throw new Error("Jumlah item peralatan harus 1–99.");
+    const key = `${index}:${quality}`;
+    const prev = merged.get(key);
+    if (prev) prev.count = Math.min(99, prev.count + count); else merged.set(key, { index, quality, count });
+  }
+  return [...merged.values()];
+}
+
+function validateRewardConfig(raw: unknown, allowGear = false) {
   if (!isObject(raw)) throw new Error("Reward harus berupa objek JSON.");
   const allowed = new Set(["coins", "crystals", "goblin_coins", "event_eyes", "meat"]);
-  const reward: Record<string, number> = {};
+  const reward: Record<string, unknown> = {};
+  let positive = false;
   for (const [key, value] of Object.entries(raw)) {
+    if (key === "gear") {
+      if (!allowGear) throw new Error("Item peralatan hanya bisa dikirim lewat Surat.");
+      const gear = validateGear(value);
+      if (gear.length) { reward.gear = gear; positive = true; }
+      continue;
+    }
     if (!allowed.has(key)) throw new Error(`Jenis reward tidak didukung: ${key}`);
     const n = Number(value);
     if (!Number.isSafeInteger(n) || n < 0 || n > 2147483647) throw new Error(`${key} harus bilangan bulat 0–2.147.483.647.`);
     if (key === "meat" && n > 24) throw new Error("Reward daging maksimal 24.");
     reward[key] = n;
+    if (n > 0) positive = true;
   }
-  if (!Object.keys(reward).length || Object.values(reward).every((v) => v === 0)) {
-    throw new Error("Isi minimal satu reward dengan jumlah lebih dari 0.");
-  }
+  if (!positive) throw new Error("Isi minimal satu reward dengan jumlah lebih dari 0.");
   return reward;
 }
 
@@ -502,6 +545,59 @@ async function setRewardCodeEnabled(adminId: string, body: Record<string, unknow
 }
 
 
+// ---------------- v1.1.3: Edit & Hapus Kode Hadiah ----------------
+// Edit: hadiah/kuota/masa berlaku/teks kode berlaku untuk klaim BERIKUTNYA. Klaim lama menyimpan salinan hadiahnya
+// sendiri (reward_applied), jadi riwayat dan saldo yang sudah masuk tidak berubah.
+async function updateRewardCode(adminId: string, body: Record<string, unknown>) {
+  const codeId = uuid(body.code_id, "ID kode hadiah");
+  const reason = cleanText(body.reason, 4, 500, "Alasan perubahan kode");
+  const before = await requireData<any>(service.from("game_reward_codes").select("*").eq("code_id", codeId).single());
+  const code = body.code === undefined ? before.code : cleanText(body.code, 4, 40, "Kode hadiah").toUpperCase();
+  if (!/^[A-Z0-9-]{4,40}$/.test(code)) throw new Error("Kode hanya boleh berisi huruf A-Z, angka, dan tanda hubung.");
+  const rewards = body.reward_config === undefined ? before.reward_config : validateRewardConfig(body.reward_config);
+  const maxUses = Number(body.max_uses ?? before.max_uses);
+  if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 10000000) throw new Error("Batas klaim harus 1–10.000.000.");
+  if (maxUses < Number(before.uses_count ?? 0)) throw new Error(`Batas klaim tidak boleh di bawah jumlah yang sudah klaim (${before.uses_count}).`);
+  const startsAt = "starts_at" in body ? (body.starts_at ? new Date(String(body.starts_at)).toISOString() : null) : before.starts_at;
+  const expiresAt = "expires_at" in body ? (body.expires_at ? new Date(String(body.expires_at)).toISOString() : null) : before.expires_at;
+  if (startsAt && expiresAt && new Date(expiresAt).getTime() <= new Date(startsAt).getTime()) throw new Error("Waktu kedaluwarsa harus setelah waktu mulai.");
+  const { data: after, error } = await service.from("game_reward_codes").update({
+    code, reward_config: rewards, max_uses: maxUses, starts_at: startsAt, expires_at: expiresAt,
+  }).eq("code_id", codeId).select("*").single();
+  if (error) {
+    if (/duplicate|unique/i.test(error.message)) throw new Error(`Kode ${code} sudah dipakai kode lain.`);
+    throw new Error(error.message);
+  }
+  await requireData(service.from("game_reward_code_admin_log").insert({
+    code_id: codeId, admin_user_id: adminId, action: "updated", reason,
+    details: {
+      before: { code: before.code, reward_config: before.reward_config, max_uses: before.max_uses, starts_at: before.starts_at, expires_at: before.expires_at },
+      after: { code, reward_config: rewards, max_uses: maxUses, starts_at: startsAt, expires_at: expiresAt },
+    },
+  }));
+  await recordAdminActivity(adminId, "Admin", "reward_code_updated", null, { code, before_code: before.code, reward_config: rewards, max_uses: maxUses });
+  return after;
+}
+
+// Hapus: klaim milik kode itu ikut terhapus (cascade), tetapi saldo pemain yang sudah masuk TIDAK ditarik.
+// Konfirmasi wajib: teks kode diketik ulang. Log admin menyimpan salinan kode + jumlah klaim yang hilang.
+async function deleteRewardCode(adminId: string, body: Record<string, unknown>) {
+  const codeId = uuid(body.code_id, "ID kode hadiah");
+  const reason = cleanText(body.reason, 4, 500, "Alasan penghapusan kode");
+  const before = await requireData<any>(service.from("game_reward_codes").select("*").eq("code_id", codeId).single());
+  if (String(body.confirm_code ?? "").trim().toUpperCase() !== before.code) throw new Error("Kode konfirmasi yang diketik tidak cocok.");
+  const { count } = await service.from("game_reward_code_claims").select("claim_id", { count: "exact", head: true }).eq("code_id", codeId);
+  await requireData(service.from("game_reward_code_admin_log").insert({
+    code_id: codeId, admin_user_id: adminId, action: "deleted", reason,
+    details: { code: before.code, reward_config: before.reward_config, max_uses: before.max_uses, uses_count: before.uses_count, claims_removed: count ?? 0 },
+  }));
+  const { error } = await service.from("game_reward_codes").delete().eq("code_id", codeId);
+  if (error) throw new Error(error.message);
+  await recordAdminActivity(adminId, "Admin", "reward_code_deleted", null, { code: before.code, claims_removed: count ?? 0 });
+  return { deleted: true, code_id: codeId, code: before.code, claims_removed: count ?? 0 };
+}
+
+
 // Unified activity feed for the live admin dashboard.
 async function listGoogleActivity() {
   const activities = await requireData<any[]>(service.from("game_google_activity")
@@ -567,11 +663,12 @@ async function sendPlayerMail(adminId: string, adminName: string, body: Record<s
   if (!player.email_verified) throw new Error("Email pemain belum terverifikasi Google.");
   const subject = cleanText(body.subject, 1, 100, "Judul surat");
   const message = cleanText(body.message, 1, 2000, "Isi surat");
-  let rewards: Record<string, number> = {};
+  let rewards: Record<string, unknown> = {};
   if (body.reward_config !== undefined) {
     if (!isObject(body.reward_config)) throw new Error("Hadiah surat harus berupa objek.");
-    const hasPositiveReward = Object.values(body.reward_config).some((v) => Number(v) > 0);
-    rewards = hasPositiveReward ? validateRewardConfig(body.reward_config) : {};
+    const rc = body.reward_config as Record<string, unknown>;
+    const hasPositiveReward = Object.entries(rc).some(([k, v]) => k === "gear" ? Array.isArray(v) && v.length > 0 : Number(v) > 0);
+    rewards = hasPositiveReward ? validateRewardConfig(rc, true) : {};
   }
   const reason = cleanText(body.reason, 4, 500, "Alasan pengiriman surat");
   const expiresAt = body.expires_at ? new Date(String(body.expires_at)).toISOString() : null;
@@ -684,7 +781,7 @@ const COMMAND_ACTIVITY_ACTIONS = new Set([
   "save_world_boss_settings", "world_boss_open_now", "world_boss_end_now",
 ]);
 // Dua aksi ini sudah mencatat aktivitasnya sendiri; di sini hanya perlu broadcast.
-const BROADCAST_ONLY_ACTIONS = new Set(["create_reward_code", "set_reward_code_enabled"]);
+const BROADCAST_ONLY_ACTIONS = new Set(["create_reward_code", "set_reward_code_enabled", "update_reward_code", "delete_reward_code"]);
 
 function describeAdminCommand(action: string, body: Record<string, unknown>): Record<string, unknown> {
   const details: Record<string, unknown> = {
@@ -714,13 +811,124 @@ function describeAdminCommand(action: string, body: Record<string, unknown>): Re
   return details;
 }
 
+// ---------------- v1.1.2: Hapus Akun Pemain ----------------
+// Memanggil RPC admin_delete_google_player (satu transaksi). Konfirmasi wajib: ID pemain diketik ulang + alasan.
+async function deleteGooglePlayer(adminId: string, adminName: string, body: Record<string, unknown>) {
+  const playerUuid = uuid(body.player_uuid, "UUID pemain");
+  const confirmId = cleanText(String(body.confirm_player_id ?? ""), 1, 40, "ID pemain konfirmasi");
+  const reason = cleanText(body.reason, 4, 500, "Alasan penghapusan akun");
+  const done = await requireData<any>(service.rpc("admin_delete_google_player", {
+    p_player_uuid: playerUuid, p_confirm_player_id: confirmId, p_admin_user_id: adminId, p_reason: reason,
+  }));
+  await publishRealtimeBroadcast("google-admin-dashboard", "google_player_changed", {
+    player_uuid: playerUuid, resource: "player_deleted", updated_at: new Date().toISOString(),
+  });
+  console.log(`Akun pemain dihapus oleh ${adminName}: ${done?.player_id}`);
+  return done;
+}
+
+
+// ---------------- v1.1.4: LOG ERROR per kategori ----------------
+const ERROR_CATEGORIES = ["edge_player", "edge_admin", "auth", "database", "game_crash", "game_error"] as const;
+type ErrorCategory = typeof ERROR_CATEGORIES[number];
+const ERROR_COLUMNS = "id,category,severity,source,action,status_code,message,player_uuid,player_name,device_id,app_version,occurrences,resolved,created_at,last_at";
+
+async function logAdminError(category: string, action: string, message: string, status: number | null, detail = "", actor = "") {
+  try {
+    const { error } = await service.rpc("game_log_error", {
+      p_category: category, p_severity: category === "auth" ? "warning" : "error", p_source: "game-admin",
+      p_action: action, p_status: status, p_message: message, p_detail: detail,
+      p_player: null, p_player_name: actor, p_device: "", p_version: "",
+    });
+    if (error) console.error("logAdminError gagal:", error.message);
+  } catch (e) { console.error("logAdminError gagal:", (e as Error).message); }
+}
+
+function classifyAdminError(e: Error & { status?: number }): string | null {
+  const status = e.status ?? 400;
+  const msg = String(e.message ?? "");
+  if (status === 401 || status === 403) return "auth";
+  if (status >= 500) return /database|sql|rpc|relation|column|schema|violates|permission denied|does not exist/i.test(msg) ? "database" : "edge_admin";
+  if (e instanceof TypeError || e instanceof ReferenceError || e instanceof SyntaxError || e instanceof RangeError) return "edge_admin";
+  return null; // kesalahan input admin biasa (400) tidak dicatat
+}
+
+function errorCategoryOf(value: unknown): ErrorCategory | null {
+  return typeof value === "string" && (ERROR_CATEGORIES as readonly string[]).includes(value) ? value as ErrorCategory : null;
+}
+
+async function listErrorLogs(body: Record<string, unknown>) {
+  const category = errorCategoryOf(body.category);
+  const onlyOpen = body.only_open === true;
+  const limit = Math.min(300, Math.max(1, Math.floor(Number(body.limit ?? 100)) || 100));
+  let query = service.from("game_error_logs").select(ERROR_COLUMNS + ",detail").order("last_at", { ascending: false }).limit(limit);
+  if (category) query = query.eq("category", category);
+  if (onlyOpen) query = query.eq("resolved", false);
+  const rows = await requireData<any[]>(query);
+  const counts: Record<string, { total: number; open: number }> = {};
+  for (const c of ERROR_CATEGORIES) counts[c] = { total: 0, open: 0 };
+  const all = await requireData<any[]>(service.from("game_error_logs").select("category,resolved").limit(6000));
+  for (const r of all) {
+    const c = counts[r.category] ?? (counts[r.category] = { total: 0, open: 0 });
+    c.total++; if (!r.resolved) c.open++;
+  }
+  // Detail panjang dipotong di daftar; ambil lengkap lewat get_error_log.
+  const trimmed = rows.map((r) => ({ ...r, detail_length: String(r.detail ?? "").length, detail: String(r.detail ?? "").slice(0, 3000) }));
+  return { rows: trimmed, counts, categories: ERROR_CATEGORIES };
+}
+
+async function getErrorLog(body: Record<string, unknown>) {
+  const id = Math.floor(Number(body.id));
+  if (!Number.isFinite(id) || id < 1) throw new Error("ID log tidak valid.");
+  const row = await requireData<any>(service.from("game_error_logs").select("*").eq("id", id).maybeSingle());
+  if (!row) throw Object.assign(new Error("Log tidak ditemukan (mungkin sudah dihapus)."), { status: 404 });
+  return row;
+}
+
+function errorIds(body: Record<string, unknown>): number[] {
+  const ids = Array.isArray(body.ids) ? (body.ids as unknown[]).map((v) => Math.floor(Number(v))).filter((n) => Number.isFinite(n) && n > 0) : [];
+  return ids.slice(0, 500);
+}
+
+async function resolveErrorLogs(body: Record<string, unknown>) {
+  const resolved = body.resolved !== false;
+  const ids = errorIds(body);
+  const category = errorCategoryOf(body.category);
+  let query = service.from("game_error_logs").update({ resolved }).select("id");
+  if (ids.length) query = query.in("id", ids);
+  else if (category) query = query.eq("category", category).eq("resolved", !resolved);
+  else throw new Error("Pilih log atau kategori yang akan ditandai.");
+  const rows = await requireData<any[]>(query);
+  return { updated: rows.length };
+}
+
+async function deleteErrorLogs(body: Record<string, unknown>) {
+  const ids = errorIds(body);
+  const category = errorCategoryOf(body.category);
+  let query = service.from("game_error_logs").delete().select("id");
+  if (ids.length) query = query.in("id", ids);
+  else if (category) {
+    query = query.eq("category", category);
+    if (body.only_resolved === true) query = query.eq("resolved", true);
+  } else if (body.all === true) {
+    query = query.gt("id", 0);
+    if (body.only_resolved === true) query = query.eq("resolved", true);
+  } else throw new Error("Pilih log, kategori, atau semua log yang akan dihapus.");
+  const rows = await requireData<any[]>(query);
+  return { deleted: rows.length };
+}
+
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return fail("Gunakan POST.", 405);
+  let actionLabel = "";
+  let actorEmail = "";
   try {
     const body = await request.json().catch(() => null);
     if (!isObject(body)) return fail("Body JSON tidak valid.");
+    actionLabel = String(body.action ?? "");
     const { user, admin } = await requireAdmin(request, body);
+    actorEmail = actorLabel(user);
     const action = body.action;
     let result: unknown;
     if (action === "list_google_players") result = await listGooglePlayers();
@@ -729,8 +937,11 @@ Deno.serve(async (request: Request) => {
     else if (action === "list_player_mail") result = await listPlayerMail();
     else if (action === "list_google_activity") result = await listGoogleActivity();
     else if (action === "send_player_mail") result = await sendPlayerMail(user.id, actorLabel(user), body);
+    else if (action === "delete_google_player") result = await deleteGooglePlayer(user.id, actorLabel(user), body);
     else if (action === "create_reward_code") result = await createRewardCode(user.id, body);
     else if (action === "set_reward_code_enabled") result = await setRewardCodeEnabled(user.id, body);
+    else if (action === "update_reward_code") result = await updateRewardCode(user.id, body);
+    else if (action === "delete_reward_code") result = await deleteRewardCode(user.id, body);
     else if (action === "get_cave_boss_admin") result = await getCaveBossAdmin();
     else if (action === "save_cave_boss_schedule") result = await saveCaveBossSchedule(user.id, body);
     else if (action === "trigger_cave_boss_now") result = await triggerCaveBossNow(user.id, body);
@@ -741,6 +952,10 @@ Deno.serve(async (request: Request) => {
     else if (action === "save_world_boss_settings") result = await saveWorldBossSettings(body);
     else if (action === "world_boss_open_now") result = await worldBossOpenNow(body);
     else if (action === "world_boss_end_now") result = await worldBossEndNow(body);
+    else if (action === "list_error_logs") result = await listErrorLogs(body);
+    else if (action === "get_error_log") result = await getErrorLog(body);
+    else if (action === "resolve_error_logs") result = await resolveErrorLogs(body);
+    else if (action === "delete_error_logs") result = await deleteErrorLogs(body);
     else if (action === "whoami") {
       result = { admin: { user_id: user.id, email: actorLabel(user), role: admin.role } };
     } else return fail("Aksi admin tidak dikenal.");
@@ -759,6 +974,11 @@ Deno.serve(async (request: Request) => {
   } catch (error) {
     const status = Number((error as { status?: number }).status ?? 400);
     const message = error instanceof Error ? error.message : "Permintaan gagal.";
+    // v1.1.4: catat ke panel admin. Aksi baca/kelola log sendiri tidak dicatat agar tidak berputar.
+    const category = error instanceof Error ? classifyAdminError(error as Error & { status?: number }) : null;
+    if (category && !/_error_logs?$/.test(actionLabel)) {
+      await logAdminError(category, actionLabel || "(tanpa aksi)", message, status, String((error as Error).stack ?? "").slice(0, 4000), actorEmail);
+    }
     return fail(message, status >= 400 && status <= 599 ? status : 500);
   }
 });

@@ -105,18 +105,17 @@ public class DtpApp extends Application implements Application.ActivityLifecycle
         getSharedPreferences("kic_google_player_v1", MODE_PRIVATE).edit().clear().apply();
         // v1.0.8: jembatan Masuk/Daftar bawaan game (127.0.0.1:7391) harus aktif sebelum game dibuka.
         LocalAuthServer.start(this);
+        // v1.1.4: laporan crash tidak lagi ditampilkan di game; dikirim otomatis ke server (panel admin > Error & Log).
+        final DtpApp self = this;
         CrashReporter.onAppStart(this, new CrashReporter.ReportListener() {
             @Override public void onReportReady() {
-                final Activity active = foregroundActivity;
-                if (active != null && !active.isFinishing()) {
-                    active.runOnUiThread(new Runnable() {
-                        @Override public void run() {
-                            GameOnlineOverlay.refreshCrashReportUi(active);
-                        }
-                    });
-                }
+                CrashUploader.uploadPendingAsync(self);
             }
         });
+        // Laporan lama yang belum terkirim (tanpa internet / belum login) dicoba lagi 20 detik setelah aplikasi dibuka.
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override public void run() { CrashUploader.uploadPendingAsync(self); }
+        }, 20000);
         registerActivityLifecycleCallbacks(this);
     }
 
@@ -187,11 +186,7 @@ public class DtpApp extends Application implements Application.ActivityLifecycle
     public void onActivityResumed(Activity a) {
         foregroundActivity = a;
         if (!GAME.equals(a.getClass().getName())) {
-            // The launcher/maintenance screen is the first screen after relaunch. Show a
-            // previous-session report here too, even before the player enters the game.
-            if (a instanceof MaintenanceActivity) {
-                GameOnlineOverlay.showPendingCrashReport(a);
-            }
+            // v1.1.4: laporan crash tidak lagi ditampilkan ke pemain (dikirim ke admin oleh CrashUploader).
             return;
         }
         if (GAME.equals(a.getClass().getName())) {

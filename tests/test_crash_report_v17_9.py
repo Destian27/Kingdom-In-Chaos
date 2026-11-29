@@ -38,7 +38,8 @@ def test_full_report_contains_platform_exit_traces_and_redaction():
 def test_dtpapp_keeps_marker_during_pause_and_notifies_ui_when_report_is_ready():
     source = read("dtp/src/com/destian/dtp/DtpApp.java")
     assert "CrashReporter.onAppStart(this, new CrashReporter.ReportListener()" in source
-    assert "GameOnlineOverlay.refreshCrashReportUi(active)" in source
+    assert "CrashUploader.uploadPendingAsync(self)" in source  # v1.1.4: laporan dikirim ke admin, bukan ditampilkan di game
+    assert "showPendingCrashReport" not in source
     assert 'CrashReporter.mark(this, "game resumed; activity="' in source
     pause = source[source.index("public void onActivityPaused(Activity a)"):source.index("@Override public void onActivityCreated")]
     assert 'CrashReporter.mark(this, "game paused;' in pause
@@ -47,16 +48,14 @@ def test_dtpapp_keeps_marker_during_pause_and_notifies_ui_when_report_is_ready()
     assert "kick(a);" in source and "FLAG_NOT_TOUCHABLE" in source
 
 
-def test_overlay_auto_shows_full_report_and_keeps_small_reopen_icon():
+def test_v1_1_4_report_removed_from_game_and_uploaded_to_admin():
     source = read("dtp/src/com/destian/dtp/GameOnlineOverlay.java")
-    assert "showPendingCrashReport(activity)" in source
-    assert "last_auto_shown_signature" in source
-    assert "refreshCrashReportUi" in source
-    assert 'button.setText("!")' in source
-    assert 'setPositiveButton("Salin Semua"' in source
-    assert 'setNeutralButton("Hapus Laporan"' in source
-    assert "LAPORAN LENGKAP FORCE CLOSE" in source
-    assert "setPrimaryClip" in source
+    assert "showPendingCrashReport" not in source and "showCrashReportDialog" not in source
+    assert "refreshCrashReportUi" not in source and 'button.setText("!")' not in source
+    assert "LAPORAN LENGKAP FORCE CLOSE" not in source
+    uploader = read("dtp/src/com/destian/dtp/CrashUploader.java")
+    assert "reportClientError" in uploader and "CrashReporter.deleteReport" in uploader
+    assert "report_client_error" in read("dtp/src/com/destian/dtp/PlayerBackend.java")
 
 
 def test_android_package_version_is_v17_14_2_google_mail_crashfix():
