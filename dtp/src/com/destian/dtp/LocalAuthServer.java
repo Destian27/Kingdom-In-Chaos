@@ -254,20 +254,84 @@ public final class LocalAuthServer {
         } catch (JSONException e) {
             return WB_ERROR_BODY;
         }
-        try {
-            JSONObject result = callWorldBoss(action, params);
-            // Jangan pernah meneruskan balasan kosong: game menganggap {} sebagai respons rusak tanpa callback galat jelas.
-            return result == null || result.length() == 0 ? WB_ERROR_BODY : result.toString();
-        } catch (IOException e) {
-            // Polling (hitung mundur & data langsung) tidak boleh membanjiri layar dengan toast.
-            boolean polling = "wb_time".equals(action) || "wb_realtime".equals(action);
-            String detail = httpDetail(e);
-            long now = System.currentTimeMillis();
-            if (!polling && !detail.isEmpty() && now - lastWorldBossToast > WB_TOAST_GAP_MS) {
-                lastWorldBossToast = now;
-                toast(detail);
+        // v1.1.5: aksi baca-saja (info, waktu, peringkat) dicoba ulang SEKALI bila gagal karena jaringan/waktu habis
+        // (bukan karena server menolak), supaya Tantangan Bos tidak gagal hanya karena Edge Function sedang dingin.
+        boolean readOnly = isWorldBossReadOnly(action, params);
+        IOException failure = null;
+        final long began = System.currentTimeMillis();
+        for (int attempt = 0; attempt < (readOnly ? 2 : 1); attempt++) {
+            // Game menunggu 20 dtk: ulangi hanya bila percobaan pertama gagal cepat (< 6 dtk).
+            if (attempt > 0 && System.currentTimeMillis() - began > 6000L) break;
+            try {
+                JSONObject result = callWorldBoss(action, params);
+                // Jangan pernah meneruskan balasan kosong: game menganggap {} sebagai respons rusak tanpa callback galat jelas.
+                if (result == null || result.length() == 0) return readOnly ? worldBossFallback(action) : WB_ERROR_BODY;
+                return result.toString();
+            } catch (IOException e) {
+                failure = e;
+                if (httpCode(e) != 0) break; // server menjawab dengan galat: mengulang tidak membantu
             }
+        }
+        // Polling (hitung mundur & data langsung) tidak boleh membanjiri layar dengan toast.
+        boolean polling = "wb_time".equals(action) || "wb_realtime".equals(action);
+        String detail = httpDetail(failure);
+        long now = System.currentTimeMillis();
+        if (!polling && !detail.isEmpty() && now - lastWorldBossToast > WB_TOAST_GAP_MS) {
+            lastWorldBossToast = now;
+            toast(detail);
+        }
+        // v1.1.5: untuk aksi baca-saja, balas keadaan "istirahat" yang sah supaya layar Tantangan Bos tetap terbuka
+        // (penyebab galat tetap tampil lewat toast di atas). Mulai bertarung & kirim skor tetap galat apa adanya.
+        return readOnly ? worldBossFallback(action) : WB_ERROR_BODY;
+    }
+
+    /** Aksi yang hanya membaca keadaan boss: aman diulang dan aman dijawab dengan keadaan istirahat. */
+    static boolean isWorldBossReadOnly(String action, JSONObject params) {
+        if ("wb_info".equals(action) || "wb_time".equals(action) || "wb_realtime".equals(action)
+                || "wb_rank_info".equals(action) || "wb_ranks".equals(action)) return true;
+        return "wb_state".equals(action) && params != null && params.optInt("score", -1) <= 0;
+    }
+
+    /**
+     * Balasan cadangan berbentuk persis JSON server (kunci sama dengan google-player v1.1.x): status 2 = istirahat.
+     * Dipakai hanya bila server tidak terjangkau; tidak mengubah data apa pun.
+     */
+    static String worldBossFallback(String action) {
+        try {
+            JSONObject out = new JSONObject();
+            if ("wb_time".equals(action)) {
+                out.put("status", 2); out.put("time", 3600);
+            } else if ("wb_realtime".equals(action)) {
+                out.put("status", 2); out.put("cur_hp", 0); out.put("boss_time", 0); out.put("myrank", 0);
+                out.put("related_rank_size", 0); out.put("top_rank_size", 0);
+            } else if ("wb_rank_info".equals(action)) {
+                out.put("status", 0); out.put("myrank", 0); out.put("myscore", 0); out.put("top_rank_size", 0);
+            } else if ("wb_ranks".equals(action)) {
+                out.put("status", 0); out.put("result", ""); putFallbackBonuses(out);
+            } else if ("wb_state".equals(action)) {
+                out.put("status", 2); out.put("total_hp", 3000000); out.put("cur_hp", 3000000);
+                out.put("attack", 60); out.put("armor", 20); out.put("matchid", 0);
+                out.put("get_rt_data_interval", "5"); out.put("damage_factor", "1");
+                out.put("boss_time", 0); out.put("wait_time", 0); out.put("total_wait_time", 0);
+                out.put("myrank", 0); out.put("myscore", 0);
+                out.put("related_rank_size", 0); out.put("top_rank_size", 0);
+            } else { // wb_info
+                out.put("status", 2); out.put("boss_name", "alchemist"); out.put("require_version", 0);
+                out.put("time", 3600); putFallbackBonuses(out);
+            }
+            return out.toString();
+        } catch (JSONException e) {
             return WB_ERROR_BODY;
+        }
+    }
+
+    private static void putFallbackBonuses(JSONObject out) throws JSONException {
+        int[][] rows = {{1, 1, 2, 300}, {2, 3, 2, 150}, {4, 10, 2, 60}, {11, 50, 1, 20000}};
+        out.put("lastblood", new JSONObject().put("type", 2).put("count", 50));
+        out.put("bonus_size", rows.length);
+        for (int i = 0; i < rows.length; i++) {
+            out.put("bonus" + i, new JSONObject().put("start", rows[i][0]).put("end", rows[i][1])
+                    .put("type", rows[i][2]).put("count", rows[i][3]));
         }
     }
 
