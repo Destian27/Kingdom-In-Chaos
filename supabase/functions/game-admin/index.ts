@@ -1,3 +1,4 @@
+// v1.1.8: Bos Dunia: statistik HP/serangan/armor PER BOSS (save_world_boss_settings menerima boss_stats; get_world_boss_admin mengembalikan boss_stats). Wajib jalankan SQL GABUNGAN v1_1_8 lebih dulu.
 // v1.1.4: LOG ERROR per kategori. Aksi baru: list_error_logs, get_error_log, resolve_error_logs, delete_error_logs. Error function ini sendiri juga dicatat otomatis. Wajib jalankan SQL GABUNGAN v1_1_4 lebih dulu.
 // v1.1.3: Edit Kode Hadiah (update_reward_code) + Hapus Kode Hadiah (delete_reward_code); siaran admin lewat REST (lebih cepat).
 // v1.1.0: BOS DUNIA di panel admin. Aksi baru: get_world_boss_admin, save_world_boss_settings, world_boss_open_now, world_boss_end_now.
@@ -705,16 +706,17 @@ function wbIntRange(value: unknown, min: number, max: number, name: string): num
   return n;
 }
 async function getWorldBossAdmin() {
-  const [settings, matches] = await Promise.all([
+  const [settings, matches, bossStats] = await Promise.all([
     requireData<any>(service.from("game_wb_settings").select("*").eq("id", 1).maybeSingle()),
     requireData<any[]>(service.from("game_wb_matches").select("*").order("match_id", { ascending: false }).limit(15)),
+    requireData<any[]>(service.from("game_wb_boss_stats").select("*").order("boss_name", { ascending: true })),
   ]);
   const active = await service.rpc("game_wb_ensure_match");
   if (active.error) {
     console.error("game_wb_ensure_match failed:", active.error.message);
     throw Object.assign(new Error("Tabel Bos Dunia belum ada. Jalankan SQL v1.1.0 (BAGIAN 6) di Supabase."), { status: 503 });
   }
-  return { settings, matches, active_match: active.data && (active.data as any).match_id ? active.data : null };
+  return { settings, matches, boss_stats: bossStats, active_match: active.data && (active.data as any).match_id ? active.data : null };
 }
 async function saveWorldBossSettings(body: Record<string, unknown>) {
   cleanText(body.reason, 4, 500, "Alasan perubahan Bos Dunia");
@@ -757,6 +759,23 @@ async function saveWorldBossSettings(body: Record<string, unknown>) {
       const end = wbIntRange(r.end, start, 100000, "Peringkat akhir");
       return { start, end, type: wbIntRange(r.type, 1, 4, "Tipe hadiah"), count: wbIntRange(r.count, 0, 2000000000, "Jumlah hadiah") };
     });
+  }
+  // v1.1.8: statistik PER BOSS (HP, serangan, armor). Berlaku untuk pertarungan yang dibuka sesudahnya.
+  if (src.boss_stats !== undefined) {
+    if (!Array.isArray(src.boss_stats) || src.boss_stats.length > 20) throw new Error("Statistik boss maksimum 20 baris.");
+    const rows = src.boss_stats.map((r: unknown) => {
+      if (!isObject(r)) throw new Error("Baris statistik boss tidak valid.");
+      const name = typeof r.boss_name === "string" ? r.boss_name.trim() : "";
+      if (!/^[a-z0-9_-]{1,40}$/i.test(name)) throw new Error("Nama boss hanya huruf/angka/_/-.");
+      return {
+        boss_name: name,
+        total_hp: wbIntRange(r.total_hp, 1, 2000000000, `HP ${name}`),
+        attack: wbIntRange(r.attack, 1, 1000000, `Serangan ${name}`),
+        armor: wbIntRange(r.armor, 0, 1000000, `Armor ${name}`),
+        updated_at: new Date().toISOString(),
+      };
+    });
+    if (rows.length) await requireData<any>(service.from("game_wb_boss_stats").upsert(rows, { onConflict: "boss_name" }).select("*"));
   }
   // Constraint database (interval >= durasi) ikut menjaga konsistensi; pesan galat dari Postgres diteruskan apa adanya.
   const saved = await requireData<any>(service.from("game_wb_settings").update(patch).eq("id", 1).select("*").single());

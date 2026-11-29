@@ -453,11 +453,8 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
 
       <p class="sectionTitle" style="margin-top:16px;font-size:15px">Boss</p>
       <label for="wbBosses">Urutan nama boss (pisahkan koma; saat ini game punya: alchemist, beholder)</label><input id="wbBosses" maxlength="200" placeholder="alchemist, beholder">
-      <div class="row">
-        <div><label for="wbHp">HP boss</label><input id="wbHp" type="number" min="1" max="2000000000" inputmode="numeric"></div>
-        <div><label for="wbAtk">Serangan</label><input id="wbAtk" type="number" min="1" max="1000000" inputmode="numeric"></div>
-        <div><label for="wbArmor">Armor</label><input id="wbArmor" type="number" min="0" max="1000000" inputmode="numeric"></div>
-      </div>
+      <p class="mini">HP, serangan, dan armor diatur PER BOSS (bawaan = data asli boss di game: alchemist 450.000 / 20.000 / 5.000, beholder 300.000 / 6.000 / 1.200). Berlaku untuk pertarungan yang dibuka sesudah disimpan; tekan "Buka SEKARANG" untuk langsung memakainya.</p>
+      <div id="wbBossStats"></div>
       <label for="wbReason">Alasan perubahan (wajib, minimal 4 karakter)</label><input id="wbReason" maxlength="500" autocomplete="off" placeholder="Contoh: bos dibuka sepanjang hari">
       <div class="toolbar">
         <button type="button" id="btnWbSave">Simpan jadwal &amp; boss</button>
@@ -499,7 +496,7 @@ const PAGES = {
   surat: ["Surat Hadiah", "Kirim hadiah ke kotak surat pemain"],
   aktivitas: ["Aktivitas", "Riwayat admin dan pemain"],
   boss: ["Boss Gua", "Jadwal dan panggilan Boss"],
-  wb: ["Bos Dunia", "Jadwal buka (Mulai) dan istirahat, boss, HP"],
+  wb: ["Bos Dunia", "Jadwal buka (Mulai) dan istirahat, boss, HP per boss"],
   event: ["Event Shop", "Katalog toko event"],
   error: ["Error & Log", "Error server dan game, dipisah per kategori"]
 };
@@ -1590,15 +1587,37 @@ function wbRenderPreview() {
   }
   box.innerHTML = `Siklus: BUKA ${escapeHtml(wbFmtDur(d.open))} lalu ISTIRAHAT ${escapeHtml(d.rest ? wbFmtDur(d.rest) : "0 menit (selalu buka)")}.<br>${lines.map(escapeHtml).join("<br>")}`;
 }
-function wbFill(s) {
+function wbFill(s, stats) {
   admin$("wbEnabled").checked = !!s.enabled;
   const [oh, om] = wbSplit(Number(s.battle_seconds) || 3600);
   const [rh, rm] = wbSplit(Math.max(0, (Number(s.interval_seconds) || 14400) - (Number(s.battle_seconds) || 3600)));
   admin$("wbOpenH").value = oh; admin$("wbOpenM").value = om; admin$("wbRestH").value = rh; admin$("wbRestM").value = rm;
   admin$("wbAnchor").value = wbToLocalInput(s.anchor_at);
   admin$("wbBosses").value = Array.isArray(s.boss_names) ? s.boss_names.join(", ") : "";
-  admin$("wbHp").value = s.total_hp; admin$("wbAtk").value = s.attack; admin$("wbArmor").value = s.armor;
+  wbStatsCache = {};
+  (Array.isArray(stats) ? stats : []).forEach(r => { wbStatsCache[r.boss_name] = { total_hp: r.total_hp, attack: r.attack, armor: r.armor }; });
+  wbFallback = { total_hp: s.total_hp, attack: s.attack, armor: s.armor };
+  wbRenderStats();
   wbRenderPreview();
+}
+let wbStatsCache = {}, wbFallback = { total_hp: 450000, attack: 20000, armor: 5000 };
+function wbBossNames() { return admin$("wbBosses").value.split(",").map(x => x.trim()).filter(Boolean); }
+function wbReadStatsInputs() {
+  document.querySelectorAll("#wbBossStats [data-boss]").forEach(row => {
+    const n = row.dataset.boss;
+    wbStatsCache[n] = { total_hp: row.querySelector(".wbS-hp").value, attack: row.querySelector(".wbS-atk").value, armor: row.querySelector(".wbS-arm").value };
+  });
+}
+function wbRenderStats() {
+  const box = admin$("wbBossStats");
+  const names = Array.from(new Set(wbBossNames()));
+  box.innerHTML = names.map(n => {
+    const v = wbStatsCache[n] || wbFallback;
+    return `<div data-boss="${escapeHtml(n)}"><label>${escapeHtml(n)}</label><div class="row">
+      <div><input class="wbS-hp" type="number" min="1" max="2000000000" inputmode="numeric" value="${escapeHtml(v.total_hp)}" aria-label="HP ${escapeHtml(n)}"><span class="mini">HP</span></div>
+      <div><input class="wbS-atk" type="number" min="1" max="1000000" inputmode="numeric" value="${escapeHtml(v.attack)}" aria-label="Serangan ${escapeHtml(n)}"><span class="mini">Serangan</span></div>
+      <div><input class="wbS-arm" type="number" min="0" max="1000000" inputmode="numeric" value="${escapeHtml(v.armor)}" aria-label="Armor ${escapeHtml(n)}"><span class="mini">Armor</span></div></div></div>`;
+  }).join("");
 }
 function wbRenderMatches(rows, active) {
   const tb = admin$("wbMatchRows");
@@ -1612,7 +1631,7 @@ async function loadWorldBossAdmin() {
   try {
     const res = await gameAdminRequest("get_world_boss_admin");
     wbLoaded = res;
-    wbFill(res.settings || {});
+    wbFill(res.settings || {}, res.boss_stats);
     wbRenderMatches(res.matches, res.active_match);
     const act = res.active_match;
     admin$("wbStatusChips").innerHTML = act
@@ -1627,6 +1646,7 @@ function wbCollect() {
   const d = wbDurations();
   if (d.open < 60 || d.open > 86400) throw new Error("Lama BUKA harus 1 menit sampai 24 jam.");
   if (d.interval > 604800) throw new Error("Buka + Istirahat maksimal 7 hari.");
+  wbReadStatsInputs();
   const bosses = admin$("wbBosses").value.split(",").map(x => x.trim()).filter(Boolean);
   if (!bosses.length) throw new Error("Isi minimal satu nama boss.");
   return {
@@ -1634,7 +1654,10 @@ function wbCollect() {
     battle_seconds: d.open, interval_seconds: d.interval,
     anchor_at: wbFromLocalInput(admin$("wbAnchor").value),
     boss_names: bosses,
-    total_hp: Number(admin$("wbHp").value), attack: Number(admin$("wbAtk").value), armor: Number(admin$("wbArmor").value)
+    boss_stats: bosses.filter((n, i) => bosses.indexOf(n) === i).map(n => {
+      const v = wbStatsCache[n] || wbFallback;
+      return { boss_name: n, total_hp: Number(v.total_hp), attack: Number(v.attack), armor: Number(v.armor) };
+    })
   };
 }
 async function wbRun(btn, fn) {
@@ -1651,6 +1674,7 @@ document.querySelectorAll("#wbPresets button").forEach(b => b.onclick = () => {
   }
   wbRenderPreview();
 });
+admin$("wbBosses").addEventListener("change", () => { wbReadStatsInputs(); wbRenderStats(); });
 ["wbOpenH", "wbOpenM", "wbRestH", "wbRestM", "wbAnchor"].forEach(id => admin$(id).addEventListener("input", wbRenderPreview));
 admin$("btnWbReload").onclick = () => loadWorldBossAdmin();
 admin$("btnWbSave").onclick = () => wbRun(admin$("btnWbSave"), async () => {
