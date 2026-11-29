@@ -118,6 +118,8 @@ public final class LocalAuthServer {
             socket.setSoTimeout(8000);
             if (!socket.getInetAddress().isLoopbackAddress()) return;
             String requestLine = readRequestLine(socket.getInputStream());
+            try { InputStream in0 = socket.getInputStream(); int n = in0.available(); while (n > 0) { in0.skip(n); n = in0.available(); } }
+            catch (IOException ignored) { }
             byte[] body;
             if (requestLine == null) {
                 body = status(NETWORK_ERROR, null).toString().getBytes(StandardCharsets.UTF_8);
@@ -160,6 +162,7 @@ public final class LocalAuthServer {
         String query = "";
         int mark = target.indexOf('?');
         if (mark >= 0) { path = target.substring(0, mark); query = target.substring(mark + 1); }
+        if (path.startsWith("/sync")) return syncAccount();
         if (path.startsWith("/wb")) {
             try {
                 return worldBoss(path, parseQuery(query));
@@ -360,6 +363,43 @@ public final class LocalAuthServer {
     }
 
     // ---------------------------------------------------------------- actions
+
+    /**
+     * v1.1.6: tombol "Sinkronkan" bawaan game (dulu unggah save ke server lama yang sudah mati). Kini: pastikan akun
+     * DTP tersambung ke server (login otomatis dengan kredensial tersimpan bila token hilang/kedaluwarsa), lalu
+     * balas JSON sukses. Bila gagal, alasan ditampilkan lewat toast.
+     */
+    private String syncAccount() {
+        final PlayerBackend backend = new PlayerBackend(context);
+        FutureTask<Boolean> task = new FutureTask<>(new Callable<Boolean>() {
+            @Override public Boolean call() { return backend.ensureSession(); }
+        });
+        Thread worker = new Thread(task, "kic-local-sync");
+        worker.setDaemon(true);
+        worker.start();
+        boolean ok = false;
+        try {
+            ok = task.get(BACKEND_DEADLINE_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            toast("Server terlalu lama menjawab. Coba lagi.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            // abaikan: dianggap gagal
+        }
+        if (!ok) {
+            if (!backend.hasAccount()) toast("Belum tersambung. Masuk dulu lewat dialog Masuk, atau periksa internet.");
+            return WB_ERROR_BODY;
+        }
+        GameOnlineOverlay.refreshAccountChip();
+        toast("Akun tersambung ke server.");
+        try {
+            return new JSONObject().put("status", 1).put("ts", System.currentTimeMillis() / 1000L)
+                    .put("gid", "").put("md5", "").toString();
+        } catch (JSONException e) {
+            return WB_ERROR_BODY;
+        }
+    }
 
     private JSONObject login(Map<String, String> q) {
         String user = trim(q.get("username"));

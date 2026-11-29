@@ -138,6 +138,14 @@ def patch_batas_akun():
     subprocess.check_call([sys.executable, patcher])
 
 
+def patch_sync():
+    # v1.1.6: tombol Sinkronkan -> server lokal (login/sambung ulang akun DTP).
+    patcher = os.path.join(TOOLS, "patch_v1_1_6_sync.py")
+    if not os.path.isfile(patcher):
+        sys.exit("Script patch Sinkronkan tidak ditemukan: " + patcher)
+    run([sys.executable, patcher])
+
+
 def patch_chat_gate():
     # v1.0.9: Chat tidak lagi dialihkan ke "Ubah Akun" saat nama panggilan di memori game kosong.
     patcher = os.path.join(TOOLS, "patch_v1_0_9_chat_gate.py")
@@ -221,6 +229,7 @@ def main():
     patch_chat_gate()
     patch_world_boss()
     patch_batas_akun()
+    patch_sync()
     compile_native_bridge()
     dex = compile_dex()
 

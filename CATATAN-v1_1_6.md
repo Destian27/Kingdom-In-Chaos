@@ -5,8 +5,14 @@
 - PlayerBackend.java: login/daftar sukses -> simpan ke vault. Token hilang atau ditolak server (401) -> login ulang otomatis lalu permintaan diulang sekali (berlaku untuk Bos Dunia, saldo, surat, kode hadiah). Tambah ensureSession().
 - DtpApp.java: saat aplikasi dibuka, sesi disambungkan ulang di latar belakang.
 
+## Tombol Sinkronkan (tambahan)
+- tools/patch_v1_1_6_sync.py (dipanggil build_dtp.py -> patch_sync): URL upload_check/upload_record_v16.php dialihkan ke 127.0.0.1:7391/sync...; callback tombol 0x317ac2 (beq -> b) agar tidak lagi "Kesalahan jaringan".
+- LocalAuthServer.java: jalur /sync memanggil ensureSession() (login otomatis), toast "Akun tersambung ke server." atau alasan gagal.
+- libgame.so di folder kingdom-in-chaos-decompiled SUDAH ditambal di zip ini.
+- Catatan jujur: bila game ternyata memakai URL lain untuk Sinkronkan, toast sukses tetap muncul tanpa memanggil /sync (login otomatis tetap jalan saat app dibuka & saat bos dibuka).
+
 ## Pasang
-Salin 3 file itu ke dtp/src/com/destian/dtp/, build APK ulang. Tidak perlu ubah SQL/function.
+Pakai zip ini penuh (ada CredentialVault, LocalAuthServer, PlayerBackend, DtpApp, patch libgame.so), build APK ulang. Tidak perlu ubah SQL/function.
 Akun harus login SEKALI lagi setelah update (agar kata sandi masuk vault).
 
 ## Belum diuji (jujur)
