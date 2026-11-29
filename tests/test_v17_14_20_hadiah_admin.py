@@ -61,5 +61,5 @@ def test_admin_panel_no_longer_tells_admin_to_wait_for_player_claim():
     assert read(ROOT / "admin.html") == html
     admin_ts = read(ROOT / "kingdom-in-chaos-dtp-game-admin-function-v1_0_9.ts")
     assert 'delivery: "auto"' in admin_ts
-    assert read(ROOT / "supabase/functions/google-player/index.ts") == read(ROOT / "kingdom-in-chaos-dtp-player-function-v1_0_9.ts")
-    assert read(ROOT / "supabase/functions/game-admin/index.ts") == read(ROOT / "kingdom-in-chaos-dtp-game-admin-function-v1_0_9.ts")
+    assert read(ROOT / "supabase/functions/google-player/index.ts") == read(ROOT / "kingdom-in-chaos-dtp-player-function-v1_1_0.ts")
+    assert read(ROOT / "supabase/functions/game-admin/index.ts") == read(ROOT / "kingdom-in-chaos-dtp-game-admin-function-v1_1_0.ts")

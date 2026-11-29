@@ -201,8 +201,6 @@ public final class GameOnlineOverlay {
                     if ("applied".equals(state)) {
                         showPromoDialog(activity, "Kode berhasil diklaim!\n" + summary
                                 + "\nHadiah sudah masuk ke saldo game."
-                                + (guest && rewardsRef.optLong("event_eyes", 0L) > 0L
-                                        ? "\nMata Event masuk ke akunmu saat kamu Masuk/Daftar." : "")
                                 + guestNote);
                         return;
                     }

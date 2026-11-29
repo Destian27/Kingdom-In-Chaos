@@ -27,5 +27,5 @@ def test_game_admin_provisions_service_admin():
     ts = read("supabase/functions/game-admin/index.ts")
     assert "provisionServiceAdmin" in ts
     assert 'role: "super_admin"' in ts
-    assert ts == read("kingdom-in-chaos-dtp-game-admin-function-v1_0_9.ts")
+    assert ts == read("kingdom-in-chaos-dtp-game-admin-function-v1_1_0.ts")
     assert read("admin.html") == read("kingdom-in-chaos-dtp-admin-v1_0_9.html")

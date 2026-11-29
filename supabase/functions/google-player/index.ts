@@ -1,3 +1,5 @@
+// v1.1.0: BOS DUNIA. Menambah aksi wb_info, wb_state, wb_start, wb_rank_info, wb_realtime, wb_time, wb_ranks (selebihnya sama dengan v1.0.9,
+// termasuk kode hadiah tamu). Wajib jalankan kingdom-in-chaos-dtp-SQL-GABUNGAN-v1_1_0.sql (BAGIAN 6) lebih dulu.
 // v1.0.9: aksi "ping" (cek server) + Kode Hadiah TANPA LOGIN (aksi redeem_code_guest, per device_id) + klaim tamu dipindah ke akun saat Masuk/Daftar,
 // sehingga tercatat permanen dan admin bisa melihat siapa yang sudah klaim. Selain itu sama dengan v1.0.7.
 // v1.0.7: LOGIN GOOGLE DIHAPUS TOTAL. Pemain masuk dengan Nama Pengguna + Kata Sandi (hash PBKDF2 di tabel
@@ -469,6 +471,179 @@ async function getEventStoreForPlayer(identity: Identity) {
   return data ?? { active: false, items: [] };
 }
 
+// ---------------- v1.1.0: BOS DUNIA (World Boss) ----------------
+// Game memanggil 7 alamat /ph/boss/*.php milik pengembang asli (sudah mati). Sejak APK v1.1.0 alamat itu dialihkan ke
+// server lokal di dalam APK, yang meneruskan ke aksi wb_* di bawah. Setiap aksi mengembalikan JSON PERSIS seperti yang
+// dibaca game (kunci, tipe angka, dan batas nilai diambil dari bongkaran libgame.so: NetworkManager::onGetWorldBoss*).
+// <<WB-JSON-BEGIN>>
+const INT32_MAX = 2147483647;
+function wbInt(value: unknown, min = 0): number {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(INT32_MAX, n));
+}
+function wbStr(value: unknown, fallback: string): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text.length > 0 ? text : fallback;
+}
+type WbBonus = { start: number; end: number; type: number; count: number };
+function wbBonuses(raw: unknown): WbBonus[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WbBonus[] = [];
+  for (const item of raw.slice(0, 20)) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const type = wbInt(r.type, 1);
+    if (type < 1 || type > 4) continue; // game hanya mengenal tipe hadiah 1..4
+    out.push({ start: wbInt(r.start, 0), end: wbInt(r.end, 0), type, count: wbInt(r.count, 0) });
+  }
+  return out;
+}
+function wbPutBonuses(out: Record<string, unknown>, settings: Record<string, unknown>) {
+  const bonuses = wbBonuses(settings.rank_bonus);
+  out.lastblood = { type: wbInt(settings.lastblood_type, 1), count: wbInt(settings.lastblood_count, 0) };
+  out.bonus_size = bonuses.length;
+  bonuses.forEach((b, i) => { out[`bonus${i}`] = b; });
+}
+// Daftar peringkat -> kunci prefix0, prefix1, ... {name,region,score,rank}. Game menolak name kosong, score<0, rank<=0.
+function wbPutRankList(out: Record<string, unknown>, sizeKey: string, prefix: string, rows: unknown) {
+  const list = Array.isArray(rows) ? rows : [];
+  const clean: Record<string, unknown>[] = [];
+  for (const row of list.slice(0, 20)) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    const rank = wbInt(r.rank, 0);
+    if (rank <= 0) continue;
+    clean.push({ name: wbStr(r.name, "Pemain"), region: wbStr(r.region, "ID"), score: wbInt(r.score, 0), rank });
+  }
+  out[sizeKey] = clean.length;
+  clean.forEach((c, i) => { out[`${prefix}${i}`] = c; });
+}
+function wbState(v: Record<string, any>): number {
+  // Catatan bug yang sudah diperbaiki: wbInt(x, 2) berarti "batas bawah 2", sehingga status 1 selalu menjadi 2.
+  const s = Math.floor(Number(v.state));
+  return s >= 1 && s <= 3 ? s : 2; // game hanya memproses status 1, 2, 3
+}
+function wbBossTime(v: Record<string, any>): number {
+  return wbState(v) === 1 ? wbInt(v.time, 0) : 0;
+}
+// world_boss_info_v16.php
+function wbInfoJson(v: Record<string, any>) {
+  const out: Record<string, unknown> = {
+    status: wbState(v), boss_name: wbStr(v.boss_name, "alchemist"), require_version: 0, time: wbInt(v.time, 1),
+  };
+  wbPutBonuses(out, v.settings ?? {});
+  return out;
+}
+// world_boss_state_info_v16.php (juga dipakai untuk mengirim skor)
+function wbStateJson(v: Record<string, any>) {
+  const st = (v.settings ?? {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {
+    status: wbState(v),
+    total_hp: wbInt(v.total_hp, 1), cur_hp: wbInt(v.cur_hp, 0),
+    attack: wbInt(v.attack, 1), armor: wbInt(v.armor, 0),
+    matchid: wbInt(v.match_id, 0),
+    get_rt_data_interval: String(wbInt(st.rt_interval_seconds, 1)),
+    damage_factor: String(Number(st.damage_factor) > 0 ? Number(st.damage_factor) : 1),
+    boss_time: wbBossTime(v), wait_time: 0, total_wait_time: 0,
+    myrank: wbInt(v.my_rank, 0), myscore: wbInt(v.my_score, 0),
+  };
+  const lb = v.last_blood as Record<string, unknown> | null;
+  if (lb && typeof lb === "object") {
+    out.lb_name = wbStr(lb.name, "Pemain"); out.lb_region = wbStr(lb.region, "ID"); out.lb_uid = wbInt(lb.uid, 0);
+  }
+  wbPutRankList(out, "related_rank_size", "rrank", v.related);
+  wbPutRankList(out, "top_rank_size", "trank", v.top);
+  return out;
+}
+// start_world_boss_battle.php
+function wbStartJson(v: Record<string, any>) {
+  return {
+    status: wbState(v), wait_time: 0, boss_time: wbBossTime(v), cur_hp: wbInt(v.cur_hp, 0),
+    uvryid: typeof v.ticket === "string" ? v.ticket : "",
+  };
+}
+// world_boss_rank_info.php  (status 0 = peringkat terkunci, >0 = id pertarungan)
+function wbRankInfoJson(v: Record<string, any>) {
+  const matchId = wbInt(v.match_id, 0);
+  const out: Record<string, unknown> = {
+    status: matchId > 0 ? matchId : 0, myrank: wbInt(v.my_rank, 0), myscore: wbInt(v.my_score, 0),
+  };
+  const lb = v.last_blood as Record<string, unknown> | null;
+  if (lb && typeof lb === "object") {
+    out.lb_name = wbStr(lb.name, "Pemain"); out.lb_region = wbStr(lb.region, "ID"); out.lb_uid = wbInt(lb.uid, 0);
+  }
+  wbPutRankList(out, "top_rank_size", "trank", v.top);
+  return out;
+}
+// realtime_data.php (HP + peringkat langsung; juga dibaca sebagai "cur hp" saja)
+function wbRealtimeJson(v: Record<string, any>) {
+  const out: Record<string, unknown> = {
+    status: wbState(v), cur_hp: wbInt(v.cur_hp, 0), boss_time: wbBossTime(v), myrank: wbInt(v.my_rank, 0),
+  };
+  wbPutRankList(out, "related_rank_size", "rrank", v.related);
+  wbPutRankList(out, "top_rank_size", "trank", v.top);
+  return out;
+}
+// realtime_bosstime.php : status 1 = bertarung (time = sisa waktu), 2/3 = istirahat (time = menuju pertarungan berikut)
+function wbTimeJson(v: Record<string, any>) {
+  return { status: wbState(v), time: wbInt(v.time, 1) };
+}
+// world_boss_ranks.php : status 0 = sukses; result = "idPertarungan_peringkat_skor" (kelipatan 3, dipisah "_")
+function wbRanksJson(past: unknown, settings: Record<string, unknown>) {
+  const parts: string[] = [];
+  for (const row of (Array.isArray(past) ? past : []).slice(0, 20)) {
+    const r = row as Record<string, unknown>;
+    const id = wbInt(r.match_id, 0), rank = wbInt(r.rank, 0);
+    if (id <= 0 || rank <= 0) continue;
+    parts.push(String(id), String(rank), String(wbInt(r.score, 0)));
+  }
+  const out: Record<string, unknown> = { status: 0, result: parts.join("_") };
+  wbPutBonuses(out, settings);
+  return out;
+}
+function wbParseMatchIds(raw: unknown): number[] {
+  if (typeof raw !== "string") return [];
+  const ids = raw.split(/[,;|_]/).map((t) => parseInt(t.split(":")[0], 10)).filter((n) => Number.isFinite(n) && n > 0);
+  return Array.from(new Set(ids)).slice(0, 30);
+}
+// <<WB-JSON-END>>
+
+async function wbCall(fn: string, args: Record<string, unknown>) {
+  const { data, error } = await service.rpc(fn, args);
+  if (error) {
+    console.error(`${fn} failed:`, error.message);
+    throw new Error("Data Bos Dunia belum tersedia di server. Jalankan SQL v1.1.0 (BAGIAN 4B) di Supabase.");
+  }
+  return (data ?? {}) as Record<string, any>;
+}
+
+async function worldBossAction(identity: Identity, action: string, body: Record<string, unknown>) {
+  const player = await requireKnownPlayer(identity);
+  const me = { p_player: player.player_uuid };
+  if (action === "wb_info") return wbInfoJson(await wbCall("game_wb_view", me));
+  if (action === "wb_time") return wbTimeJson(await wbCall("game_wb_view", me));
+  if (action === "wb_realtime") return wbRealtimeJson(await wbCall("game_wb_view", me));
+  if (action === "wb_rank_info") return wbRankInfoJson(await wbCall("game_wb_view", me));
+  if (action === "wb_start") return wbStartJson(await wbCall("game_wb_start", me));
+  if (action === "wb_state") {
+    // score >= 1 + uvryid sah = kirim skor pertarungan; selain itu hanya membaca keadaan boss.
+    const score = Math.floor(Number(body.score));
+    const ticket = typeof body.uvryid === "string" ? body.uvryid.trim().slice(0, 64) : "";
+    if (Number.isFinite(score) && score > 0 && /^[0-9a-f]{32}$/.test(ticket)) {
+      return wbStateJson(await wbCall("game_wb_submit", { ...me, p_ticket: ticket, p_score: Math.min(score, INT32_MAX) }));
+    }
+    return wbStateJson(await wbCall("game_wb_view", me));
+  }
+  if (action === "wb_ranks") {
+    const ids = wbParseMatchIds(body.matchids);
+    const view = await wbCall("game_wb_view", me);
+    const past = ids.length ? await wbCall("game_wb_past_ranks", { ...me, p_match_ids: ids }) : [];
+    return wbRanksJson(past, (view.settings ?? {}) as Record<string, unknown>);
+  }
+  throw Object.assign(new Error("Aksi Bos Dunia tidak dikenal."), { status: 404 });
+}
+
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return fail("Method not allowed", 405);
@@ -489,7 +664,7 @@ Deno.serve(async (request: Request) => {
     // v1.0.9: cek kesehatan server tanpa sesi. Buka lewat tombol "Test" di Supabase atau curl; harus ok:true.
     if (action === "ping") {
       const checks: Record<string, string> = {};
-      for (const table of ["game_google_players", "game_google_player_credentials", "game_google_player_economy", "game_google_player_mail", "game_reward_codes", "game_reward_code_claims"]) {
+      for (const table of ["game_google_players", "game_google_player_credentials", "game_google_player_economy", "game_google_player_mail", "game_reward_codes", "game_reward_code_claims", "game_wb_settings", "game_wb_matches", "game_wb_scores", "game_wb_tickets"]) {
         const { error } = await service.from(table).select("*", { head: true, count: "exact" }).limit(1);
         checks[table] = error ? `GAGAL: ${error.message}` : "ok";
       }
@@ -497,8 +672,11 @@ Deno.serve(async (request: Request) => {
       checks["credentials.failed_attempts/locked_until"] = colError ? `GAGAL: ${colError.message}` : "ok";
       const { error: guestColError } = await service.from("game_reward_code_claims").select("device_id,guest,attached_at").limit(1);
       checks["claims.device_id/guest/attached_at"] = guestColError ? `GAGAL: ${guestColError.message}` : "ok";
+      // v1.1.0: pastikan fungsi Bos Dunia ada (uuid nol tidak punya data, tetapi fungsi harus bisa dipanggil).
+      const { error: wbError } = await service.rpc("game_wb_view", { p_player: "00000000-0000-0000-0000-000000000000" });
+      checks["fungsi game_wb_view"] = wbError ? `GAGAL: ${wbError.message}` : "ok";
       const allOk = Object.values(checks).every((v) => v === "ok");
-      return json({ ok: allOk, data: { version: "1.0.9-password", login: "nama pengguna + kata sandi", guest_code: true, checks } }, allOk ? 200 : 500);
+      return json({ ok: allOk, data: { version: "1.1.0-bos-dunia", login: "nama pengguna + kata sandi", guest_code: true, bos_dunia: "wb_*", checks } }, allOk ? 200 : 500);
     }
     // v1.0.9: Kode Hadiah boleh dipakai TANPA login.
     if (action === "redeem_code_guest") {
@@ -555,6 +733,10 @@ Deno.serve(async (request: Request) => {
     } else if (action === "get_event_store") {
       data = await getEventStoreForPlayer(identity);
       readOnlyPoll = true;
+    } else if (action.startsWith("wb_")) {
+      // v1.1.0: Bos Dunia. Hanya mulai bertarung & kirim skor yang dianggap aktivitas; sisanya polling baca-saja.
+      data = await worldBossAction(identity, action, body);
+      readOnlyPoll = !(action === "wb_start" || (action === "wb_state" && Number(body.score) > 0));
     } else {
       return fail("Aksi pemain tidak dikenal.", 404);
     }

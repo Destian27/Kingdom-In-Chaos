@@ -288,8 +288,8 @@ hadiah!</i>
         <i key="world_boss_report_ready">siap</i>
         <i key="world_boss_report_battle">bertarung</i>
         
-        <i key="editBoxAccount_placeHolder">masukkan nama pengguna</i>
-        <i key="editBoxPassword_placeHolder">Harus 4–16 karakter</i>
+        <i key="editBoxAccount_placeHolder">maks. 25 karakter</i>
+        <i key="editBoxPassword_placeHolder">Harus 4–30 karakter</i>
         <i key="editBoxRepeatPassword_placeHolder">Masukkan ulang kata
 sandi</i>
         <i key="editBoxNickname_placeHolder">masukkan nama panggilan</i>
@@ -306,9 +306,10 @@ sandi</i>
         <i key="accountTitle_nickname">Nama Panggilan</i>
         <i key="accountTitle_region">Wilayah</i>
         
-        <i key="toast_accountHint">Nama pengguna hanya boleh berisi huruf dan angka</i>
+        <i key="toast_accountHint">Nama pengguna hanya boleh berisi huruf dan angka
+(1–25 karakter)</i>
         <i key="toast_passwordHint">Kata sandi hanya boleh berisi huruf dan angka
-(4–16 karakter)</i>
+(4–30 karakter)</i>
         <i key="toast_niacknameHint">Nama panggilan tidak boleh kosong. Silakan
 masukkan nama.</i>
         <i key="toast_logInSuccess">Berhasil masuk.</i>

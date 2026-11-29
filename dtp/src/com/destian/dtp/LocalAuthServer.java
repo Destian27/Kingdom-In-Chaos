@@ -124,7 +124,7 @@ public final class LocalAuthServer {
             } else {
                 String[] parts = requestLine.split(" ");
                 String target = parts.length >= 2 ? parts[1] : "/";
-                body = handle(target).toString().getBytes(StandardCharsets.UTF_8);
+                body = handleBody(target).getBytes(StandardCharsets.UTF_8);
             }
             String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
                     + "Cache-Control: no-store\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
@@ -152,6 +152,22 @@ public final class LocalAuthServer {
         int end = text.indexOf("\r\n");
         if (end < 0) end = text.indexOf('\n');
         return end < 0 ? null : text.substring(0, end).trim();
+    }
+
+    /** v1.1.0: jalur Bos Dunia (/wb...) membalas JSON game apa adanya; selain itu tetap jalur login v1.0.8. */
+    private String handleBody(String target) {
+        String path = target;
+        String query = "";
+        int mark = target.indexOf('?');
+        if (mark >= 0) { path = target.substring(0, mark); query = target.substring(mark + 1); }
+        if (path.startsWith("/wb")) {
+            try {
+                return worldBoss(path, parseQuery(query));
+            } catch (RuntimeException e) {
+                return WB_ERROR_BODY;
+            }
+        }
+        return handle(target).toString();
     }
 
     private JSONObject handle(String target) {
@@ -197,6 +213,86 @@ public final class LocalAuthServer {
             out.write(raw[i]);
         }
         return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    // ---------------------------------------------------------------- Bos Dunia (v1.1.0)
+
+    /**
+     * Badan balasan untuk galat. Bukan JSON ('{...}') sehingga parser game menolaknya dan memanggil callback galat
+     * bawaan (toast "network_error"). Balasan JSON dengan status di luar 1..3 justru membuat game diam menunggu.
+     */
+    static final String WB_ERROR_BODY = "ERR";
+    private static final long WB_TOAST_GAP_MS = 15000L;
+    private static volatile long lastWorldBossToast = 0L;
+
+    /** Jalur -> aksi Edge Function. Urutan penting: "/wbrinfo" dan "/wbranks" tidak saling awalan. */
+    static String worldBossAction(String path) {
+        if (path == null) return null;
+        if (path.startsWith("/wbinfo")) return "wb_info";
+        if (path.startsWith("/wbstate")) return "wb_state";
+        if (path.startsWith("/wbstart")) return "wb_start";
+        if (path.startsWith("/wbrinfo")) return "wb_rank_info";
+        if (path.startsWith("/wbrtdata")) return "wb_realtime";
+        if (path.startsWith("/wbtime")) return "wb_time";
+        if (path.startsWith("/wbranks")) return "wb_ranks";
+        return null;
+    }
+
+    private String worldBoss(String path, Map<String, String> q) {
+        String action = worldBossAction(path);
+        if (action == null) return WB_ERROR_BODY;
+        JSONObject params = new JSONObject();
+        try {
+            if ("wb_state".equals(action)) {
+                // score=-1 berarti hanya membaca keadaan boss; score>0 + uvryid sah = kirim hasil pertarungan.
+                params.put("score", parseInt(q.get("score"), -1));
+                params.put("ibd", parseInt(q.get("ibd"), 0));
+                params.put("uvryid", trim(q.get("uvryid")));
+            } else if ("wb_ranks".equals(action)) {
+                params.put("matchids", trim(q.get("matchIds")));
+            }
+        } catch (JSONException e) {
+            return WB_ERROR_BODY;
+        }
+        try {
+            JSONObject result = callWorldBoss(action, params);
+            // Jangan pernah meneruskan balasan kosong: game menganggap {} sebagai respons rusak tanpa callback galat jelas.
+            return result == null || result.length() == 0 ? WB_ERROR_BODY : result.toString();
+        } catch (IOException e) {
+            // Polling (hitung mundur & data langsung) tidak boleh membanjiri layar dengan toast.
+            boolean polling = "wb_time".equals(action) || "wb_realtime".equals(action);
+            String detail = httpDetail(e);
+            long now = System.currentTimeMillis();
+            if (!polling && !detail.isEmpty() && now - lastWorldBossToast > WB_TOAST_GAP_MS) {
+                lastWorldBossToast = now;
+                toast(detail);
+            }
+            return WB_ERROR_BODY;
+        }
+    }
+
+    private JSONObject callWorldBoss(final String action, final JSONObject params) throws IOException {
+        final PlayerBackend backend = new PlayerBackend(context);
+        FutureTask<JSONObject> task = new FutureTask<>(new Callable<JSONObject>() {
+            @Override public JSONObject call() throws Exception {
+                return backend.worldBoss(action, params);
+            }
+        });
+        Thread worker = new Thread(task, "kic-local-worldboss");
+        worker.setDaemon(true);
+        worker.start();
+        try {
+            return task.get(BACKEND_DEADLINE_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            throw new IOException("Server terlalu lama menjawab.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Dibatalkan.");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof IOException) throw (IOException) cause;
+            throw new IOException(String.valueOf(cause), cause);
+        }
     }
 
     // ---------------------------------------------------------------- actions

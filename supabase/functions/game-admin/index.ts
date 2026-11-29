@@ -1,3 +1,5 @@
+// v1.1.0: BOS DUNIA di panel admin. Aksi baru: get_world_boss_admin, save_world_boss_settings, world_boss_open_now, world_boss_end_now.
+// (Tombol/halaman admin HTML untuk aksi ini belum ada; aksi bisa dipanggil lewat Test/curl, lihat CHANGELOG-V1.1.0-BOS-DUNIA.md.)
 // v17.14.8: tidak ada perubahan perilaku dibanding v17.14.2. Hadiah admin diklaim dari tombol Bakat -> Hub Online di game.
 // v17.14.18: requireAdmin menyiapkan identitas super_admin otomatis bila login admin utama valid tetapi belum ada baris game_admin_users.
 // v17.14.17: log perintah admin lengkap (alasan + detail), broadcast ke dashboard, dan riwayat maintenance ikut tampil di feed aktivitas.
@@ -597,11 +599,89 @@ async function sendPlayerMail(adminId: string, adminName: string, body: Record<s
     realtime: { broadcast_sent: broadcastSent } };
 }
 
+// ---------------- v1.1.0: Bos Dunia (World Boss) ----------------
+// Pengaturan jadwal/HP/hadiah disimpan di game_wb_settings (satu baris). Game membaca angka sebagai int 32-bit,
+// maka semua nilai dibatasi di bawah 2.000.000.000.
+function wbIntRange(value: unknown, min: number, max: number, name: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} harus bilangan bulat ${min}-${max}.`);
+  return n;
+}
+async function getWorldBossAdmin() {
+  const [settings, matches] = await Promise.all([
+    requireData<any>(service.from("game_wb_settings").select("*").eq("id", 1).maybeSingle()),
+    requireData<any[]>(service.from("game_wb_matches").select("*").order("match_id", { ascending: false }).limit(15)),
+  ]);
+  const active = await service.rpc("game_wb_ensure_match");
+  if (active.error) {
+    console.error("game_wb_ensure_match failed:", active.error.message);
+    throw Object.assign(new Error("Tabel Bos Dunia belum ada. Jalankan SQL v1.1.0 (BAGIAN 6) di Supabase."), { status: 503 });
+  }
+  return { settings, matches, active_match: active.data && (active.data as any).match_id ? active.data : null };
+}
+async function saveWorldBossSettings(body: Record<string, unknown>) {
+  cleanText(body.reason, 4, 500, "Alasan perubahan Bos Dunia");
+  const src = isObject(body.settings) ? body.settings : body;
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (src.enabled !== undefined) patch.enabled = src.enabled === true;
+  if (src.boss_names !== undefined) {
+    if (!Array.isArray(src.boss_names) || src.boss_names.length < 1 || src.boss_names.length > 10) throw new Error("Daftar nama boss harus 1-10 item.");
+    patch.boss_names = src.boss_names.map((n) => {
+      const name = typeof n === "string" ? n.trim() : "";
+      // Nama harus sama dengan berkas level game: worldBoss-<nama>.xml (saat ini: alchemist, beholder).
+      if (!/^[a-z0-9_-]{1,40}$/i.test(name)) throw new Error("Nama boss hanya huruf/angka/_/-.");
+      return name;
+    });
+  }
+  if (src.total_hp !== undefined) patch.total_hp = wbIntRange(src.total_hp, 1, 2000000000, "HP boss");
+  if (src.attack !== undefined) patch.attack = wbIntRange(src.attack, 1, 1000000, "Serangan boss");
+  if (src.armor !== undefined) patch.armor = wbIntRange(src.armor, 0, 1000000, "Armor boss");
+  if (src.battle_seconds !== undefined) patch.battle_seconds = wbIntRange(src.battle_seconds, 60, 86400, "Durasi pertarungan (detik)");
+  if (src.interval_seconds !== undefined) patch.interval_seconds = wbIntRange(src.interval_seconds, 60, 604800, "Jarak antar pertarungan (detik)");
+  if (src.anchor_at !== undefined) {
+    const t = typeof src.anchor_at === "string" ? Date.parse(src.anchor_at) : NaN;
+    if (!Number.isFinite(t)) throw new Error("anchor_at harus tanggal ISO 8601.");
+    patch.anchor_at = new Date(t).toISOString();
+  }
+  if (src.rt_interval_seconds !== undefined) patch.rt_interval_seconds = wbIntRange(src.rt_interval_seconds, 1, 120, "Interval data langsung (detik)");
+  if (src.damage_factor !== undefined) {
+    const f = Number(src.damage_factor);
+    if (!(f > 0 && f <= 1000)) throw new Error("Faktor kerusakan harus > 0 dan <= 1000.");
+    patch.damage_factor = f;
+  }
+  if (src.max_score_per_submit !== undefined) patch.max_score_per_submit = wbIntRange(src.max_score_per_submit, 1, 2000000000, "Skor maksimum per pertarungan");
+  if (src.lastblood_type !== undefined) patch.lastblood_type = wbIntRange(src.lastblood_type, 1, 4, "Tipe hadiah Last Blood");
+  if (src.lastblood_count !== undefined) patch.lastblood_count = wbIntRange(src.lastblood_count, 0, 2000000000, "Jumlah hadiah Last Blood");
+  if (src.rank_bonus !== undefined) {
+    if (!Array.isArray(src.rank_bonus) || src.rank_bonus.length > 20) throw new Error("Hadiah peringkat maksimum 20 baris.");
+    patch.rank_bonus = src.rank_bonus.map((r: unknown) => {
+      if (!isObject(r)) throw new Error("Baris hadiah peringkat tidak valid.");
+      const start = wbIntRange(r.start, 1, 100000, "Peringkat awal");
+      const end = wbIntRange(r.end, start, 100000, "Peringkat akhir");
+      return { start, end, type: wbIntRange(r.type, 1, 4, "Tipe hadiah"), count: wbIntRange(r.count, 0, 2000000000, "Jumlah hadiah") };
+    });
+  }
+  // Constraint database (interval >= durasi) ikut menjaga konsistensi; pesan galat dari Postgres diteruskan apa adanya.
+  const saved = await requireData<any>(service.from("game_wb_settings").update(patch).eq("id", 1).select("*").single());
+  return { settings: saved };
+}
+async function worldBossOpenNow(body: Record<string, unknown>) {
+  cleanText(body.reason, 4, 500, "Alasan membuka Bos Dunia");
+  const boss = typeof body.boss_name === "string" && body.boss_name.trim() ? body.boss_name.trim() : null;
+  if (boss !== null && !/^[a-z0-9_-]{1,40}$/i.test(boss)) throw new Error("Nama boss hanya huruf/angka/_/-.");
+  return { match: await requireData<any>(service.rpc("game_wb_admin_open_now", { p_boss: boss })) };
+}
+async function worldBossEndNow(body: Record<string, unknown>) {
+  cleanText(body.reason, 4, 500, "Alasan mengakhiri Bos Dunia");
+  return { ended: await requireData<number>(service.rpc("game_wb_admin_end_now")) };
+}
+
 // ---------------- v17.14.17: pencatatan perintah admin yang konsisten ----------------
 // Perintah yang mengubah apa yang dilihat pemain di game. Dicatat dengan alasan + ringkasan,
 // lalu dashboard diberi broadcast agar semua tab admin menampilkan aktivitasnya seketika.
 const COMMAND_ACTIVITY_ACTIONS = new Set([
   "save_cave_boss_schedule", "trigger_cave_boss_now", "clear_cave_boss_override", "save_event_store",
+  "save_world_boss_settings", "world_boss_open_now", "world_boss_end_now",
 ]);
 // Dua aksi ini sudah mencatat aktivitasnya sendiri; di sini hanya perlu broadcast.
 const BROADCAST_ONLY_ACTIONS = new Set(["create_reward_code", "set_reward_code_enabled"]);
@@ -619,6 +699,11 @@ function describeAdminCommand(action: string, body: Record<string, unknown>): Re
     details.difficulty = String(body.difficulty ?? "");
     details.hp_multiplier = Number(body.hp_multiplier ?? 1);
     details.duration_minutes = Number(body.duration_minutes ?? 0);
+  } else if (action === "world_boss_open_now") {
+    details.boss_name = String(body.boss_name ?? "");
+  } else if (action === "save_world_boss_settings") {
+    const src = isObject(body.settings) ? body.settings : body;
+    details.kolom = Object.keys(src).filter((k) => k !== "reason" && k !== "action" && k !== "settings").slice(0, 20);
   } else if (action === "save_event_store") {
     const cfg = isObject(body.config) ? body.config : {};
     details.title = String(cfg.title ?? "").slice(0, 80);
@@ -652,6 +737,10 @@ Deno.serve(async (request: Request) => {
     else if (action === "clear_cave_boss_override") result = await clearCaveBossOverride(user.id, body);
     else if (action === "get_event_store_admin") result = await getEventStoreAdmin();
     else if (action === "save_event_store") result = await saveEventStore(user.id, body);
+    else if (action === "get_world_boss_admin") result = await getWorldBossAdmin();
+    else if (action === "save_world_boss_settings") result = await saveWorldBossSettings(body);
+    else if (action === "world_boss_open_now") result = await worldBossOpenNow(body);
+    else if (action === "world_boss_end_now") result = await worldBossEndNow(body);
     else if (action === "whoami") {
       result = { admin: { user_id: user.id, email: actorLabel(user), role: admin.role } };
     } else return fail("Aksi admin tidak dikenal.");

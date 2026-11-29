@@ -68,10 +68,23 @@ public final class NativeGameRuntimeBridge {
      * Targets are persisted by NativeGameRuntimeSync before this is called,
      * making retries after process death safe against duplicate credits.
      */
-    public static String applyMailWalletTargets(int coins, int crystals, int goblinCoins, int life) {
+    public static String applyMailWalletTargets(int coins, int crystals, int goblinCoins, int life, int eventEyes) {
         if (!ensureLoaded()) return "BRIDGE_NOT_LOADED|" + loadFailure;
         try {
-            return applyWalletTargetsNative(coins, crystals, goblinCoins, life);
+            return applyWalletTargetsNative(coins, crystals, goblinCoins, life, eventEyes);
+        } catch (Throwable error) {
+            return "BRIDGE_CALL_FAILED|" + error.getClass().getSimpleName() + ": " + String.valueOf(error.getMessage());
+        }
+    }
+
+    /**
+     * v1.1.2: masukkan SATU item peralatan ke tas game (hadiah Surat). Harus dipanggil di thread GL.
+     * Hasil "OK|..." = masuk tas; "BAG_FULL|..." = tas penuh (coba lagi nanti); lainnya = belum siap/gagal.
+     */
+    public static String addGear(int index, int quality) {
+        if (!ensureLoaded()) return "BRIDGE_NOT_LOADED|" + loadFailure;
+        try {
+            return addGearNative(index, quality);
         } catch (Throwable error) {
             return "BRIDGE_CALL_FAILED|" + error.getClass().getSimpleName() + ": " + String.valueOf(error.getMessage());
         }
@@ -159,5 +172,6 @@ public final class NativeGameRuntimeBridge {
     private static native String installEconomyHooksNative();
     private static native String performBarterNative(int offerId);
     private static native String getWalletNative();
-    private static native String applyWalletTargetsNative(int coins, int crystals, int goblinCoins, int life);
+    private static native String addGearNative(int index, int quality);
+    private static native String applyWalletTargetsNative(int coins, int crystals, int goblinCoins, int life, int eventEyes);
 }

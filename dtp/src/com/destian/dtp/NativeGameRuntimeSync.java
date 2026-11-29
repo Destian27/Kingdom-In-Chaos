@@ -32,6 +32,11 @@ final class NativeGameRuntimeSync {
     private static final String MAIL_APPLIED_PREFIX = "mail_reward_applied_";
     private static volatile boolean mailReconcileRunning;
     private static volatile boolean googleWalletSyncRunning;
+    // v1.1.3: kirim ke server hanya saat saldo berubah, atau sebagai detak jantung tiap 10 detik.
+    private static final long WALLET_HEARTBEAT_MS = 10000L;
+    private static volatile boolean walletSentOnce;
+    private static volatile long walletSentAtMs;
+    private static volatile int walletSentCoins, walletSentDm, walletSentGoblin, walletSentLife;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private NativeGameRuntimeSync() { }
@@ -40,7 +45,8 @@ final class NativeGameRuntimeSync {
     static void syncGoogleWallet(final Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         final PlayerBackend backend = new PlayerBackend(activity.getApplicationContext());
-        if (!backend.hasAccount() || googleWalletSyncRunning) return;
+        if (!backend.hasAccount()) { walletSentOnce = false; return; } // hanya pemain yang sudah login yang diikuti
+        if (googleWalletSyncRunning) return;
         final GLSurfaceView gl = findGameSurface(activity);
         if (gl == null) return;
         googleWalletSyncRunning = true;
@@ -52,11 +58,21 @@ final class NativeGameRuntimeSync {
                         googleWalletSyncRunning = false;
                         return;
                     }
+                    final int wCoins = wallet.get("coins"), wDm = wallet.get("dm"),
+                            wGoblin = wallet.get("goblin"), wLife = wallet.get("life");
+                    final boolean unchanged = walletSentOnce && wCoins == walletSentCoins && wDm == walletSentDm
+                            && wGoblin == walletSentGoblin && wLife == walletSentLife;
+                    if (unchanged && android.os.SystemClock.elapsedRealtime() - walletSentAtMs < WALLET_HEARTBEAT_MS) {
+                        googleWalletSyncRunning = false;
+                        return;
+                    }
                     Thread upload = new Thread(new Runnable() {
                         @Override public void run() {
                             try {
-                                backend.syncNativeWallet(wallet.get("coins"), wallet.get("dm"),
-                                        wallet.get("goblin"), wallet.get("life"));
+                                backend.syncNativeWallet(wCoins, wDm, wGoblin, wLife);
+                                walletSentCoins = wCoins; walletSentDm = wDm; walletSentGoblin = wGoblin; walletSentLife = wLife;
+                                walletSentAtMs = android.os.SystemClock.elapsedRealtime();
+                                walletSentOnce = true;
                             } catch (Exception error) {
                                 Log.w(TAG, "Google native wallet sync deferred: " + error.getMessage());
                             } finally {
@@ -89,7 +105,9 @@ final class NativeGameRuntimeSync {
         int crystals = safeReward(rewards, "crystals");
         int goblin = safeReward(rewards, "goblin_coins");
         int meat = safeReward(rewards, "meat");
-        if (coins == 0 && crystals == 0 && goblin == 0 && meat == 0) return false;
+        int eyes = safeReward(rewards, "event_eyes");
+        org.json.JSONArray gear = sanitizeGear(rewards.optJSONArray("gear"));
+        if (coins == 0 && crystals == 0 && goblin == 0 && meat == 0 && eyes == 0 && gear.length() == 0) return false;
 
         Context app = context.getApplicationContext();
         SharedPreferences prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -104,6 +122,10 @@ final class NativeGameRuntimeSync {
             record.put("crystals", crystals);
             record.put("goblin_coins", goblin);
             record.put("meat", meat);
+            record.put("event_eyes", eyes);
+            // v1.1.2: item peralatan + penghitung unit yang sudah masuk tas (anti-ganda saat retry).
+            record.put("gear", gear);
+            record.put("gear_done", 0);
         } catch (Exception ignored) { return false; }
         return prefs.edit().putString(pendingKey, record.toString()).commit();
     }
@@ -133,11 +155,31 @@ final class NativeGameRuntimeSync {
         return "none";
     }
 
+    /** v1.1.2: buang entri gear yang tidak valid (index 1..999, kualitas 0..5, jumlah 1..99, maks. 10 jenis). */
+    static org.json.JSONArray sanitizeGear(org.json.JSONArray raw) {
+        org.json.JSONArray out = new org.json.JSONArray();
+        if (raw == null) return out;
+        try {
+            for (int i = 0; i < raw.length() && out.length() < 10; i++) {
+                JSONObject g = raw.optJSONObject(i);
+                if (g == null) continue;
+                int index = g.optInt("index", 0), quality = g.optInt("quality", 0), count = g.optInt("count", 0);
+                if (index < 1 || index > 999 || quality < 0 || quality > 5 || count < 1 || count > 99) continue;
+                JSONObject c = new JSONObject();
+                c.put("index", index); c.put("quality", quality); c.put("count", count);
+                out.put(c);
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
     /** v17.14.21: apakah hadiah ini punya bagian yang harus masuk ke saldo native (Koin/Kristal/Goblin/Daging). */
     static boolean hasNativeReward(JSONObject rewards) {
         if (rewards == null) return false;
         return safeReward(rewards, "coins") > 0 || safeReward(rewards, "crystals") > 0
-                || safeReward(rewards, "goblin_coins") > 0 || safeReward(rewards, "meat") > 0;
+                || safeReward(rewards, "goblin_coins") > 0 || safeReward(rewards, "meat") > 0
+                || safeReward(rewards, "event_eyes") > 0
+                || sanitizeGear(rewards.optJSONArray("gear")).length() > 0;
     }
 
     /** v17.14.21: hasil terakhir percobaan memasukkan hadiah ke libgame.so (untuk diagnosis di layar). */
@@ -248,12 +290,20 @@ final class NativeGameRuntimeSync {
                         if (raw == null) continue;
                         try {
                             JSONObject record = new JSONObject(raw);
-                            int targetCoins, targetCrystals, targetGoblin, targetLife;
-                            if (record.has("target_coins")) {
+                            int targetCoins = 0, targetCrystals = 0, targetGoblin = 0, targetLife = 0, targetEyes = 0;
+                            // v1.1.2: bagian saldo dilewati bila surat hanya berisi item peralatan atau saldo sudah masuk.
+                            final boolean walletNeeded = !record.optBoolean("wallet_done", false)
+                                    && (record.optInt("coins", 0) > 0 || record.optInt("crystals", 0) > 0
+                                    || record.optInt("goblin_coins", 0) > 0 || record.optInt("meat", 0) > 0
+                                    || record.optInt("event_eyes", 0) > 0);
+                            if (!walletNeeded) {
+                                // tidak ada yang perlu dikreditkan ke saldo
+                            } else if (record.has("target_coins")) {
                                 targetCoins = record.getInt("target_coins");
                                 targetCrystals = record.getInt("target_crystals");
                                 targetGoblin = record.getInt("target_goblin");
                                 targetLife = record.getInt("target_life");
+                                targetEyes = record.optInt("target_eyes", 0);
                             } else {
                                 String wallet = NativeGameRuntimeBridge.getWallet();
                                 Map<String, Integer> current = parseWallet(wallet);
@@ -269,14 +319,41 @@ final class NativeGameRuntimeSync {
                                 record.put("target_crystals", targetCrystals);
                                 record.put("target_goblin", targetGoblin);
                                 record.put("target_life", targetLife);
+                                targetEyes = safeAdd(current.containsKey("eyes") ? current.get("eyes") : 0, record.optInt("event_eyes", 0));
+                                record.put("target_eyes", targetEyes);
                                 // Persist the exact target before touching libgame.so.
                                 if (!prefs.edit().putString(key, record.toString()).commit()) {
                                     prefs.edit().putString("native_mail_last_result", "MAIL_JOURNAL_WRITE_FAILED").apply();
                                     break;
                                 }
                             }
-                            String result = NativeGameRuntimeBridge.applyMailWalletTargets(
-                                    targetCoins, targetCrystals, targetGoblin, targetLife);
+                            String result = "OK|WALLET_SKIPPED";
+                            if (walletNeeded) {
+                                result = NativeGameRuntimeBridge.applyMailWalletTargets(
+                                        targetCoins, targetCrystals, targetGoblin, targetLife, targetEyes);
+                                if (result != null && result.startsWith("OK|")) {
+                                    record.put("wallet_done", true);
+                                    prefs.edit().putString(key, record.toString()).commit();
+                                }
+                            }
+                            // v1.1.2: item peralatan, SATU unit per panggilan; jurnal "gear_done" disimpan tiap unit.
+                            if (result != null && result.startsWith("OK|")) {
+                                org.json.JSONArray gear = record.optJSONArray("gear");
+                                int done = record.optInt("gear_done", 0), seen = 0;
+                                boolean stop = false;
+                                for (int gi = 0; gear != null && gi < gear.length() && !stop; gi++) {
+                                    JSONObject g = gear.getJSONObject(gi);
+                                    for (int u = 0; u < g.optInt("count", 0); u++) {
+                                        if (seen++ < done) continue;
+                                        String gr = NativeGameRuntimeBridge.addGear(g.optInt("index"), g.optInt("quality"));
+                                        prefs.edit().putString("native_mail_last_result", gr).apply();
+                                        if (gr != null && gr.startsWith("OK|")) {
+                                            record.put("gear_done", ++done);
+                                            prefs.edit().putString(key, record.toString()).commit();
+                                        } else { result = "GEAR_DEFERRED|" + gr; stop = true; break; }
+                                    }
+                                }
+                            }
                             prefs.edit().putString("native_mail_last_result", result).apply();
                             if (result != null && result.startsWith("OK|")) {
                                 String id = record.optString("mail_id", "").toLowerCase(java.util.Locale.US);

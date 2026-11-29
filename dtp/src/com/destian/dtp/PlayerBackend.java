@@ -72,7 +72,7 @@ public final class PlayerBackend {
         prefs.edit().remove(KEY_TOKEN).remove(KEY_NAME).commit();
     }
 
-    /** Daftar akun baru: nama pengguna + kata sandi (4-16). Server menyimpan kata sandi hanya sebagai hash. */
+    /** Daftar akun baru: nama pengguna + kata sandi (4-30). Server menyimpan kata sandi hanya sebagai hash. */
     public JSONObject register(String nickname, String password) throws IOException {
         return authenticate("register", nickname, password);
     }
@@ -177,6 +177,16 @@ public final class PlayerBackend {
         return requestSavedAccount("get_event_store", new JSONObject());
     }
 
+    /**
+     * v1.1.0: Bos Dunia. Dipanggil LocalAuthServer untuk 7 permintaan bawaan game (world_boss_*.php).
+     * action: wb_info | wb_state | wb_start | wb_rank_info | wb_realtime | wb_time | wb_ranks.
+     * Balasan sudah berupa JSON persis format yang dibaca game (disusun Edge Function google-player v1.1.0).
+     */
+    public JSONObject worldBoss(String action, JSONObject params) throws IOException {
+        if (action == null || !action.matches("wb_[a-z_]{3,16}")) throw new IOException("Aksi Bos Dunia tidak valid.");
+        return requestSavedAccount(action, params == null ? new JSONObject() : params);
+    }
+
     /** Claim a single mail item. The server atomically credits the wallet once. */
     public JSONObject claimMail(String mailId) throws IOException {
         if (mailId == null || !mailId.trim().matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")) {
@@ -235,7 +245,7 @@ public final class PlayerBackend {
                 String lower = detail.toLowerCase(java.util.Locale.ROOT);
                 if (lower.contains("google id token") || lower.contains("google web oauth")
                         || lower.contains("aksi pemain tidak dikenal")) {
-                    detail = "Server belum diperbarui: ganti kode function google-player di Supabase dengan versi v1.0.9, lalu coba lagi.";
+                    detail = "Server belum diperbarui: ganti kode function google-player di Supabase dengan versi terbaru (v1.1.0), lalu coba lagi.";
                 }
                 throw new IOException("[HTTP " + status + "] " + detail);
             }

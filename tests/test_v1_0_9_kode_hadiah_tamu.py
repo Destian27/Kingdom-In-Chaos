@@ -37,7 +37,7 @@ def test_server_guest_redeem_and_attach():
     assert ts.index('action === "redeem_code_guest"') < ts.index("await verifySession(request)")
     assert "game_attach_guest_claims" in ts and "attachGuestClaims(String(done.player.player_uuid), body)" in ts
     assert "stampClaimDevice" in ts
-    assert read("supabase/functions/google-player/index.ts") == ts
+    assert read("supabase/functions/google-player/index.ts") == read("kingdom-in-chaos-dtp-player-function-v1_1_0.ts")
 
 
 def test_sql_guest_claims():
@@ -64,7 +64,7 @@ def test_admin_sees_who_claimed():
     html = read("kingdom-in-chaos-dtp-admin-v1_0_9.html")
     assert "rewardClaimRows" in html and 'gameAdminRequest("list_reward_code_claims")' in html
     assert "Tamu" in html and read("admin.html") == html
-    assert read("supabase/functions/game-admin/index.ts") == ts
+    assert read("supabase/functions/game-admin/index.ts") == read("kingdom-in-chaos-dtp-game-admin-function-v1_1_0.ts")
 
 
 def test_native_reads_real_wallet_and_refreshes_ui():
@@ -91,8 +91,8 @@ def test_libgame_has_expected_symbols_and_notification():
 
 
 def test_version_bumped():
-    assert "versionCode: 109" in read("kingdom-in-chaos-decompiled/apktool.yml")
-    assert "KingdomInChaosDTP-v1.0.9.apk" in read("build_dtp.py")
+    assert "versionCode: 110" in read("kingdom-in-chaos-decompiled/apktool.yml")
+    assert "KingdomInChaosDTP-v1.1.0.apk" in read("build_dtp.py")
 
 
 def test_player_ts_ping_and_sql_match():
@@ -111,5 +111,5 @@ def test_player_ts_ping_and_sql_match():
     for col in ("device_id", "guest", "attached_at"):
         assert col in merged
     # kedua salinan function di folder supabase identik dengan file di akar
-    assert read("supabase/functions/google-player/index.ts") == ts
-    assert read("supabase/functions/game-admin/index.ts") == admin
+    assert read("supabase/functions/google-player/index.ts") == read("kingdom-in-chaos-dtp-player-function-v1_1_0.ts")
+    assert read("supabase/functions/game-admin/index.ts") == read("kingdom-in-chaos-dtp-game-admin-function-v1_1_0.ts")

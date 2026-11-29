@@ -598,9 +598,9 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_performBarterNative(JNIEnv* env, jc
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_destian_dtp_NativeGameRuntimeBridge_applyWalletTargetsNative(
         JNIEnv* env, jclass, jint targetCoins, jint targetCrystals,
-        jint targetGoblinCoins, jint targetLife) {
+        jint targetGoblinCoins, jint targetLife, jint targetEventEyes) {
     if (targetCoins < 0 || targetCrystals < 0 || targetGoblinCoins < 0 ||
-        targetLife < 0 || targetCoins > INT_MAX || targetCrystals > INT_MAX ||
+        targetLife < 0 || targetEventEyes < 0 || targetCoins > INT_MAX || targetCrystals > INT_MAX ||
         targetGoblinCoins > INT_MAX || targetLife > 24) {
         return result(env, "UNSUPPORTED_RANGE|invalid_mail_wallet_target");
     }
@@ -637,6 +637,25 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_applyWalletTargetsNative(
     const int safeLifeTarget = targetLife > lifeMax ? lifeMax : targetLife;
     if (beforeLife < safeLifeTarget) increaseLife(safeLifeTarget - beforeLife, true);
 
+    // v1.1.1: Mata Event ada di UserDataManager slot 0x85 (sama dengan IncreaseFestivalActivityScorePoint).
+    int eyesAfter = -1;
+    {
+        GetUserDataManager getUdm = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
+        GetGlobalInfoFn getInfo = reinterpret_cast<GetGlobalInfoFn>(symbol(game, "_ZN15UserDataManager13getGlobalInfoE12UserDataType"));
+        using SetGlobalInfoFn = void (*)(void*, int, int);
+        SetGlobalInfoFn setInfo = reinterpret_cast<SetGlobalInfoFn>(symbol(game, "_ZN15UserDataManager13setGlobalInfoE12UserDataTypei"));
+        void* udm = getUdm ? getUdm() : nullptr;
+        if (targetEventEyes > 0 && (!udm || !getInfo || !setInfo)) {
+            return result(env, "GAME_SYMBOL_MISSING|event_eyes_bridge_unavailable");
+        }
+        if (udm && getInfo) {
+            int beforeEyes = getInfo(udm, 0x85);
+            if (beforeEyes < 0) return result(env, "INVALID_NATIVE_BALANCE|event_eyes");
+            if (targetEventEyes > beforeEyes && setInfo) setInfo(udm, 0x85, targetEventEyes);
+            eyesAfter = getInfo(udm, 0x85);
+        }
+    }
+
     WalletRead after{};
     prepareWalletRead(game, &after);
     if (!runGuarded(readWalletBody, &after)) return result(env, "APPLY_MISMATCH|wallet_reread_faulted");
@@ -644,10 +663,11 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_applyWalletTargetsNative(
     notifyWalletChanged(game);
     const bool ok = after.coins >= targetCoins && after.crystals >= targetCrystals &&
         after.goblin >= targetGoblinCoins && after.life >= safeLifeTarget &&
-        after.life <= after.lifeMax && after.lifeMax > 0 && after.lifeMax <= 24;
+        after.life <= after.lifeMax && after.lifeMax > 0 && after.lifeMax <= 24 &&
+        eyesAfter >= targetEventEyes;
     char text[240];
-    snprintf(text, sizeof(text), "%s|coins=%d|dm=%d|goblin=%d|life=%d/%d",
-        ok ? "OK" : "APPLY_MISMATCH", after.coins, after.crystals, after.goblin, after.life, after.lifeMax);
+    snprintf(text, sizeof(text), "%s|coins=%d|dm=%d|goblin=%d|life=%d/%d|eyes=%d",
+        ok ? "OK" : "APPLY_MISMATCH", after.coins, after.crystals, after.goblin, after.life, after.lifeMax, eyesAfter);
     return result(env, text);
 }
 
@@ -660,8 +680,80 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_getWalletNative(JNIEnv* env, jclass
     // Dibaca lewat pelindung SIGSEGV agar game tidak crash bila data belum dimuat.
     if (!readWalletGuarded(&w)) return result(env, "GAME_STATE_NOT_READY|wallet_read_faulted");
     if (w.coins < 0 || w.crystals < 0 || w.goblin < 0) return result(env, "GAME_STATE_NOT_READY");
-    char text[200];
-    snprintf(text, sizeof(text), "coins=%d;dm=%d;goblin=%d;life=%d;life_max=%d",
-             w.coins, w.crystals, w.goblin, w.life, w.lifeMax);
+    int eyes = 0;
+    {
+        GetUserDataManager getUdm = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
+        GetGlobalInfoFn getInfo = reinterpret_cast<GetGlobalInfoFn>(symbol(game, "_ZN15UserDataManager13getGlobalInfoE12UserDataType"));
+        void* udm = getUdm ? getUdm() : nullptr;
+        if (udm && getInfo) { eyes = getInfo(udm, 0x85); if (eyes < 0) eyes = 0; }
+    }
+    char text[220];
+    snprintf(text, sizeof(text), "coins=%d;dm=%d;goblin=%d;life=%d;life_max=%d;eyes=%d",
+             w.coins, w.crystals, w.goblin, w.life, w.lifeMax, eyes);
+    return result(env, text);
+}
+
+// ---------------------------------------------------------------------------------------------
+// v1.1.2: masukkan SATU item peralatan ke tas game (hadiah Surat admin).
+// Alur asli game (dari disassembly libgame.so, armeabi-v7a):
+//   GameDataManager::generatingGearByIndex(int index, GearQualityType q, bool isNew) -> GearInfo (sret)
+//     ABI: r0 = pointer GearInfo (sret), r1 = this (GameDataManager), r2 = index, r3 = kualitas, [sp] = isNew.
+//   UserDataManager::addGearInfoToBag(const GearInfo&) -> bool (false bila tas penuh). isNew=true menyalakan
+//     penanda "baru" (UserDataType 116) dan memberi tahu GoogleAchievementManager::onGetGear.
+// BELUM DIUJI di perangkat. Dipanggil di thread GL dan dibungkus runGuarded agar game tidak crash
+// bila index tidak ada / data game belum siap (hasil: GEAR_GENERATE_FAULTED / GAME_STATE_NOT_READY).
+// Java menulis jurnal per unit, jadi retry tidak menggandakan item yang sudah masuk.
+// ---------------------------------------------------------------------------------------------
+namespace {
+using GenerateGearFn = void* (*)(void* sret, void* self, int index, int quality, bool isNew);
+using AddGearToBagFn = bool (*)(void* userDataManager, const void* gearInfo);
+using GetGameDataManager = void* (*)();
+
+struct AddGearJob {
+    GenerateGearFn generate;
+    AddGearToBagFn addToBag;
+    void* gdm;
+    void* udm;
+    int index;
+    int quality;
+    alignas(8) unsigned char info[96];  // GearInfo ~24 byte; sisanya cadangan agar aman
+    int added;                          // 1 = masuk tas, 0 = tas penuh
+    int generated;
+};
+
+void addGearBody(void* arg) {
+    AddGearJob* job = static_cast<AddGearJob*>(arg);
+    memset(job->info, 0, sizeof(job->info));
+    job->generate(job->info, job->gdm, job->index, job->quality, true);
+    job->generated = 1;
+    job->added = job->addToBag(job->udm, job->info) ? 1 : 0;
+}
+}  // namespace
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNative(
+        JNIEnv* env, jclass, jint index, jint quality) {
+    if (index < 1 || index > 999 || quality < 0 || quality > 5) {
+        return result(env, "UNSUPPORTED_RANGE|invalid_gear");
+    }
+    void* game = loadGameLibrary();
+    if (!game) return result(env, "GAME_LIBRARY_NOT_LOADED");
+    GetGameDataManager getGdm = reinterpret_cast<GetGameDataManager>(symbol(game, "_ZN15GameDataManager11getInstanceEv"));
+    GetUserDataManager getUdm = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
+    AddGearJob job{};
+    job.generate = reinterpret_cast<GenerateGearFn>(symbol(game, "_ZN15GameDataManager21generatingGearByIndexEi15GearQualityTypeb"));
+    job.addToBag = reinterpret_cast<AddGearToBagFn>(symbol(game, "_ZN15UserDataManager16addGearInfoToBagERK8GearInfo"));
+    if (!getGdm || !getUdm || !job.generate || !job.addToBag) {
+        return result(env, "GAME_SYMBOL_MISSING|gear_bridge_unavailable");
+    }
+    job.gdm = getGdm();
+    job.udm = getUdm();
+    if (!job.gdm || !job.udm) return result(env, "GAME_STATE_NOT_READY|gear_managers_null");
+    job.index = index;
+    job.quality = quality;
+    if (!runGuarded(addGearBody, &job)) return result(env, "GEAR_GENERATE_FAULTED|invalid_index_or_not_ready");
+    if (!job.added) return result(env, "BAG_FULL|gear_not_added");
+    char text[96];
+    snprintf(text, sizeof(text), "OK|gear=%d;q=%d", index, quality);
     return result(env, text);
 }

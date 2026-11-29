@@ -14,7 +14,7 @@ APKTOOL_JAR = os.environ.get("APKTOOL_JAR", os.path.join(TOOLS, "apktool.jar"))
 KEYSTORE = os.environ.get("KEYSTORE_PATH", os.path.join(TOOLS, "release.keystore"))
 KS_PASS = os.environ.get("KEYSTORE_PASS", "android123")
 KS_ALIAS = os.environ.get("KEYSTORE_ALIAS", "kingdomchaosdtp")
-OUTPUT_APK = os.path.join(ROOT, "KingdomInChaosDTP-v1.0.9.apk")
+OUTPUT_APK = os.path.join(ROOT, "KingdomInChaosDTP-v1.1.0.apk")
 MIN_API = "24"
 NDK_VERSION = os.environ.get("ANDROID_NDK_VERSION", "27.2.12479018")
 IS_WIN = os.name == "nt"
@@ -124,6 +124,20 @@ def patch_local_auth():
     run([sys.executable, patcher])
 
 
+def patch_world_boss():
+    # v1.1.0: 7 permintaan Bos Dunia bawaan game (world_boss_*.php) -> server lokal 127.0.0.1:7391 -> Edge Function.
+    patcher = os.path.join(TOOLS, "patch_v1_1_0_world_boss.py")
+    if not os.path.isfile(patcher):
+        sys.exit("Script patch Bos Dunia tidak ditemukan: " + patcher)
+    run([sys.executable, patcher])
+
+
+def patch_batas_akun():
+    # v1.1.1: Nama Pengguna maks. 25 karakter, Kata Sandi maks. 30 karakter.
+    patcher = os.path.join(TOOLS, "patch_v1_1_1_batas_akun.py")
+    subprocess.check_call([sys.executable, patcher])
+
+
 def patch_chat_gate():
     # v1.0.9: Chat tidak lagi dialihkan ke "Ubah Akun" saat nama panggilan di memori game kosong.
     patcher = os.path.join(TOOLS, "patch_v1_0_9_chat_gate.py")
@@ -205,6 +219,8 @@ def main():
     patch_ui_polish()
     patch_local_auth()
     patch_chat_gate()
+    patch_world_boss()
+    patch_batas_akun()
     compile_native_bridge()
     dex = compile_dex()
 
