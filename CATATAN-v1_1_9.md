@@ -20,3 +20,4 @@
 ## Pilihan 3 boss di admin (Centaur, Alchemist, Beholder)
 - Admin > Bos Dunia: centang boss yang bergantian + pilihan boss untuk "Buka SEKARANG".
 - `tools/patch_v1_1_9_boss_centaur.py` (dipanggil `build_dtp.py`): level `worldBoss-centaur.xml`, teks judul/deskripsi centaur di semua bahasa, gambar peta sementara. Perlu build APK baru; SQL v1_1_9 menambah baris centaur (400.000 / 10.000 / 1.500, regen 80). Belum diuji di perangkat.
+- Perbaikan build: `translation-source/id.xml` ikut diberi kunci centaur (patch_ui_polish.py mensyaratkan jumlah item sama dengan us.xml; sebelumnya gagal "2256 vs 2254"). Seluruh langkah patch build_dtp.py sudah diuji dijalankan dua kali tanpa galat.

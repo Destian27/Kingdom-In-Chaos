@@ -77,6 +77,27 @@ def teks() -> None:
         print("string", nama, ": kunci centaur ditambahkan")
 
 
+def sumber() -> None:
+    """translation-source/id.xml (teks biasa) dipakai patch_ui_polish.py: jumlah item harus sama dengan us.xml."""
+    path = os.path.join(ROOT, "translation-source", "id.xml")
+    if not os.path.isfile(path):
+        return
+    raw = open(path, "rb").read().decode("utf-8")
+    if "world_boss_title_centaur" in raw:
+        return
+    titik = raw.find('<i key="world_boss_title_beholder">')
+    if titik < 0:
+        print("translation-source/id.xml: kunci beholder tidak ditemukan, dilewati")
+        return
+    awal = raw.rfind("\n", 0, titik) + 1
+    indent = raw[awal:titik]
+    nl = "\r\n" if "\r\n" in raw[awal:awal + 400] else "\n"
+    sisip = (indent + '<i key="world_boss_title_centaur">' + JUDUL["id"] + "</i>" + nl +
+             indent + '<i key="world_boss_desc_centaur">' + DESKRIPSI["id"] + "</i>" + nl)
+    open(path, "wb").write((raw[:awal] + sisip + raw[awal:]).encode("utf-8"))
+    print("translation-source/id.xml: kunci centaur ditambahkan")
+
+
 def gambar() -> None:
     src = os.path.join(ASSETS, "release", "map", "world_boss_alchemist.png")
     dst = os.path.join(ASSETS, "release", "map", "world_boss_centaur.png")
@@ -88,4 +109,5 @@ def gambar() -> None:
 if __name__ == "__main__":
     level()
     teks()
+    sumber()
     gambar()
