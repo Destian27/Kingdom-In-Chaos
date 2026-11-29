@@ -319,6 +319,35 @@ public final class LocalAuthServer {
     private static final long WB_TOAST_GAP_MS = 15000L;
     private static volatile long lastWorldBossToast = 0L;
 
+    // v1.2.2: HP Bos Dunia TIDAK PERNAH naik di layar. (1) Selama pertarungan (matchid) yang sama, cur_hp yang naik dibuang
+    // dan diganti HP terendah yang pernah diterima. (2) Bila jaringan gagal, balasan cadangan memakai balasan sah TERAKHIR
+    // (bukan HP penuh 3.000.000 atau HP 0 seperti sebelumnya).
+    private static final Object WB_HP_LOCK = new Object();
+    private static long wbHpMatch = -1L;
+    private static long wbHpFloor = -1L;
+    private static final Map<String, String> WB_LAST_GOOD = new HashMap<String, String>();
+
+    private static void wbClampHp(JSONObject result) {
+        if (result == null) return;
+        try {
+            if (!result.has("cur_hp")) return;
+            long match = result.optLong("matchid", -1L);
+            long hp = result.optLong("cur_hp", -1L);
+            if (match <= 0 || hp < 0) return;
+            synchronized (WB_HP_LOCK) {
+                if (match != wbHpMatch) { wbHpMatch = match; wbHpFloor = hp; return; }
+                if (wbHpFloor >= 0 && hp > wbHpFloor) result.put("cur_hp", wbHpFloor);
+                else wbHpFloor = hp;
+            }
+        } catch (JSONException ignored) { }
+    }
+
+    private static String wbLastGoodKey(String action, JSONObject params) {
+        if ("wb_realtime".equals(action) || "wb_time".equals(action) || "wb_info".equals(action)) return action;
+        if ("wb_state".equals(action) && params != null && params.optInt("score", -1) <= 0) return "wb_state_read";
+        return null;
+    }
+
     /** Jalur -> aksi Edge Function. Urutan penting: "/wbrinfo" dan "/wbranks" tidak saling awalan. */
     static String worldBossAction(String path) {
         if (path == null) return null;
@@ -360,6 +389,9 @@ public final class LocalAuthServer {
                 JSONObject result = callWorldBoss(action, params);
                 // Jangan pernah meneruskan balasan kosong: game menganggap {} sebagai respons rusak tanpa callback galat jelas.
                 if (result == null || result.length() == 0) return readOnly ? worldBossFallback(action) : WB_ERROR_BODY;
+                if ("wb_realtime".equals(action) || "wb_state".equals(action)) wbClampHp(result);
+                String goodKey = wbLastGoodKey(action, params);
+                if (goodKey != null) { synchronized (WB_HP_LOCK) { WB_LAST_GOOD.put(goodKey, result.toString()); } }
                 return result.toString();
             } catch (IOException e) {
                 failure = e;
@@ -377,7 +409,17 @@ public final class LocalAuthServer {
         }
         // v1.1.5: untuk aksi baca-saja, balas keadaan "istirahat" yang sah supaya layar Tantangan Bos tetap terbuka
         // (penyebab galat tetap tampil lewat toast di atas). Mulai bertarung & kirim skor tetap galat apa adanya.
-        return readOnly ? worldBossFallback(action) : WB_ERROR_BODY;
+        if (readOnly) {
+            String goodKey = wbLastGoodKey(action, params);
+            if (goodKey != null) {
+                synchronized (WB_HP_LOCK) {
+                    String last = WB_LAST_GOOD.get(goodKey);
+                    if (last != null) return last; // v1.2.2: pakai balasan sah terakhir, HP tidak lompat
+                }
+            }
+            return worldBossFallback(action);
+        }
+        return WB_ERROR_BODY;
     }
 
     /** v1.1.8: galat "belum masuk" (tidak ada sesi/kata sandi tersimpan, atau kata sandi tersimpan ditolak). */
