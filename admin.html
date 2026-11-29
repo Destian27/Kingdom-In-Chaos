@@ -452,8 +452,15 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
       <div class="safeNote" id="wbPreview">Pratinjau jadwal muncul setelah dimuat.</div>
 
       <p class="sectionTitle" style="margin-top:16px;font-size:15px">Boss</p>
-      <label for="wbBosses">Urutan nama boss (pisahkan koma; saat ini game punya: alchemist, beholder)</label><input id="wbBosses" maxlength="200" placeholder="alchemist, beholder">
-      <p class="mini">HP, serangan, dan armor diatur PER BOSS (bawaan = data asli boss di game: alchemist 450.000 / 20.000 / 5.000, beholder 300.000 / 6.000 / 1.200). Berlaku untuk pertarungan yang dibuka sesudah disimpan; tekan "Buka SEKARANG" untuk langsung memakainya.</p>
+      <label for="wbBosses">Boss yang tampil bergantian di Bos Dunia (centang satu atau lebih; urutan: Alchemist, Beholder, Centaur)</label><input id="wbBosses" type="hidden" maxlength="200">
+      <div class="chips" id="wbBossPick" role="group" aria-label="Pilih boss">
+        <label class="chk"><input type="checkbox" data-pick="centaur"> Centaur</label>
+        <label class="chk"><input type="checkbox" data-pick="alchemist"> Alchemist</label>
+        <label class="chk"><input type="checkbox" data-pick="beholder"> Beholder</label>
+      </div>
+      <label for="wbOpenBoss">Boss untuk tombol "Buka SEKARANG"</label>
+      <select id="wbOpenBoss"><option value="">Pertama di urutan</option><option value="centaur">Centaur</option><option value="alchemist">Alchemist</option><option value="beholder">Beholder</option></select>
+      <p class="mini">HP, serangan, dan armor diatur PER BOSS (boss yang belum pernah diubah otomatis tampil dengan nilai ASLI game: alchemist 450.000 / 20.000 / 5.000, beholder 300.000 / 6.000 / 1.200, centaur 400.000 / 10.000 / 1.500; tombol "Kembalikan ke asli" muncul bila sudah diubah). Regen HP/detik = HP boss pulih sendiri selama pertarungan (0 = tidak regenerasi). Pengali damage kosong = pakai nilai umum. Begitu disimpan, nilai LANGSUNG berlaku ke pertarungan yang sedang berjalan (HP sisa mengikuti proporsi).</p>
       <div id="wbBossStats"></div>
       <label for="wbReason">Alasan perubahan (wajib, minimal 4 karakter)</label><input id="wbReason" maxlength="500" autocomplete="off" placeholder="Contoh: bos dibuka sepanjang hari">
       <div class="toolbar">
@@ -1594,29 +1601,52 @@ function wbFill(s, stats) {
   admin$("wbOpenH").value = oh; admin$("wbOpenM").value = om; admin$("wbRestH").value = rh; admin$("wbRestM").value = rm;
   admin$("wbAnchor").value = wbToLocalInput(s.anchor_at);
   admin$("wbBosses").value = Array.isArray(s.boss_names) ? s.boss_names.join(", ") : "";
+  wbSyncPick();
   wbStatsCache = {};
-  (Array.isArray(stats) ? stats : []).forEach(r => { wbStatsCache[r.boss_name] = { total_hp: r.total_hp, attack: r.attack, armor: r.armor }; });
-  wbFallback = { total_hp: s.total_hp, attack: s.attack, armor: s.armor };
+  (Array.isArray(stats) ? stats : []).forEach(r => { wbStatsCache[r.boss_name] = { total_hp: r.total_hp, attack: r.attack, armor: r.armor, regen_per_sec: r.regen_per_sec, damage_factor: r.damage_factor }; });
+  wbFallback = { total_hp: s.total_hp, attack: s.attack, armor: s.armor, regen_per_sec: 0, damage_factor: "" };
   wbRenderStats();
   wbRenderPreview();
 }
-let wbStatsCache = {}, wbFallback = { total_hp: 450000, attack: 20000, armor: 5000 };
+const WB_ORIG = {
+  alchemist: { total_hp: 450000, attack: 20000, armor: 5000 },
+  beholder: { total_hp: 300000, attack: 6000, armor: 1200 },
+  centaur: { total_hp: 400000, attack: 10000, armor: 1500 }
+};
+function wbOrigOf(n) { const o = WB_ORIG[n]; return o ? { total_hp: o.total_hp, attack: o.attack, armor: o.armor, regen_per_sec: 0, damage_factor: "" } : null; }
+function wbIsOrig(n, v) { const o = WB_ORIG[n]; return !!o && Number(v.total_hp) === o.total_hp && Number(v.attack) === o.attack && Number(v.armor) === o.armor; }
+let wbStatsCache = {}, wbFallback = { total_hp: 450000, attack: 20000, armor: 5000, regen_per_sec: 0, damage_factor: "" };
+const WB_PICK_ORDER = ["alchemist", "beholder", "centaur"];
+function wbSyncPick() {
+  const cur = admin$("wbBosses").value.split(",").map(x => x.trim()).filter(Boolean);
+  document.querySelectorAll("#wbBossPick [data-pick]").forEach(c => { c.checked = cur.indexOf(c.dataset.pick) >= 0; });
+}
+function wbPickChanged() {
+  const picked = WB_PICK_ORDER.filter(n => { const c = document.querySelector('#wbBossPick [data-pick="' + n + '"]'); return c && c.checked; });
+  wbReadStatsInputs();
+  admin$("wbBosses").value = picked.join(", ");
+  wbRenderStats();
+}
 function wbBossNames() { return admin$("wbBosses").value.split(",").map(x => x.trim()).filter(Boolean); }
 function wbReadStatsInputs() {
   document.querySelectorAll("#wbBossStats [data-boss]").forEach(row => {
     const n = row.dataset.boss;
-    wbStatsCache[n] = { total_hp: row.querySelector(".wbS-hp").value, attack: row.querySelector(".wbS-atk").value, armor: row.querySelector(".wbS-arm").value };
+    wbStatsCache[n] = { total_hp: row.querySelector(".wbS-hp").value, attack: row.querySelector(".wbS-atk").value, armor: row.querySelector(".wbS-arm").value, regen_per_sec: row.querySelector(".wbS-reg").value, damage_factor: row.querySelector(".wbS-df").value };
   });
 }
 function wbRenderStats() {
   const box = admin$("wbBossStats");
   const names = Array.from(new Set(wbBossNames()));
   box.innerHTML = names.map(n => {
-    const v = wbStatsCache[n] || wbFallback;
-    return `<div data-boss="${escapeHtml(n)}"><label>${escapeHtml(n)}</label><div class="row">
+    const v = wbStatsCache[n] || wbOrigOf(n) || wbFallback;
+    const known = !!WB_ORIG[n];
+    const badge = !known ? "" : (wbIsOrig(n, v) ? ' <span class="mini" style="color:#2e9d5b">● ASLI</span>' : ' <span class="mini" style="color:#d98a00">● DIUBAH</span> <button type="button" class="ghost" data-reset="' + escapeHtml(n) + '">Kembalikan ke asli</button>');
+    return `<div data-boss="${escapeHtml(n)}"><label>${escapeHtml(n)}${badge}</label><div class="row">
       <div><input class="wbS-hp" type="number" min="1" max="2000000000" inputmode="numeric" value="${escapeHtml(v.total_hp)}" aria-label="HP ${escapeHtml(n)}"><span class="mini">HP</span></div>
       <div><input class="wbS-atk" type="number" min="1" max="1000000" inputmode="numeric" value="${escapeHtml(v.attack)}" aria-label="Serangan ${escapeHtml(n)}"><span class="mini">Serangan</span></div>
-      <div><input class="wbS-arm" type="number" min="0" max="1000000" inputmode="numeric" value="${escapeHtml(v.armor)}" aria-label="Armor ${escapeHtml(n)}"><span class="mini">Armor</span></div></div></div>`;
+      <div><input class="wbS-arm" type="number" min="0" max="1000000" inputmode="numeric" value="${escapeHtml(v.armor)}" aria-label="Armor ${escapeHtml(n)}"><span class="mini">Armor</span></div>
+      <div><input class="wbS-reg" type="number" min="0" max="100000000" inputmode="numeric" value="${escapeHtml(v.regen_per_sec == null ? 0 : v.regen_per_sec)}" aria-label="Regenerasi HP ${escapeHtml(n)}"><span class="mini">Regen HP/detik</span></div>
+      <div><input class="wbS-df" type="number" min="0.001" max="1000" step="0.001" inputmode="decimal" placeholder="umum" value="${escapeHtml(v.damage_factor == null ? '' : v.damage_factor)}" aria-label="Pengali damage ${escapeHtml(n)}"><span class="mini">Pengali damage</span></div></div></div>`;
   }).join("");
 }
 function wbRenderMatches(rows, active) {
@@ -1655,8 +1685,8 @@ function wbCollect() {
     anchor_at: wbFromLocalInput(admin$("wbAnchor").value),
     boss_names: bosses,
     boss_stats: bosses.filter((n, i) => bosses.indexOf(n) === i).map(n => {
-      const v = wbStatsCache[n] || wbFallback;
-      return { boss_name: n, total_hp: Number(v.total_hp), attack: Number(v.attack), armor: Number(v.armor) };
+      const v = wbStatsCache[n] || wbOrigOf(n) || wbFallback;
+      return { boss_name: n, total_hp: Number(v.total_hp), attack: Number(v.attack), armor: Number(v.armor), regen_per_sec: Number(v.regen_per_sec) || 0, damage_factor: v.damage_factor === "" || v.damage_factor == null ? null : Number(v.damage_factor) };
     })
   };
 }
@@ -1674,6 +1704,13 @@ document.querySelectorAll("#wbPresets button").forEach(b => b.onclick = () => {
   }
   wbRenderPreview();
 });
+admin$("wbBossStats").addEventListener("click", e => {
+  const b = e.target.closest("[data-reset]"); if (!b) return;
+  wbReadStatsInputs(); wbStatsCache[b.dataset.reset] = wbOrigOf(b.dataset.reset); wbRenderStats();
+  admin$("wbStatus").textContent = "Nilai " + b.dataset.reset + " dikembalikan ke asli. Tekan Simpan agar berlaku.";
+});
+admin$("wbBossStats").addEventListener("input", () => { /* penanda ASLI/DIUBAH diperbarui saat render ulang */ });
+document.querySelectorAll("#wbBossPick [data-pick]").forEach(c => c.addEventListener("change", wbPickChanged));
 admin$("wbBosses").addEventListener("change", () => { wbReadStatsInputs(); wbRenderStats(); });
 ["wbOpenH", "wbOpenM", "wbRestH", "wbRestM", "wbAnchor"].forEach(id => admin$(id).addEventListener("input", wbRenderPreview));
 admin$("btnWbReload").onclick = () => loadWorldBossAdmin();
@@ -1681,11 +1718,11 @@ admin$("btnWbSave").onclick = () => wbRun(admin$("btnWbSave"), async () => {
   const settings = wbCollect(); const reason = requiredReason("wbReason");
   if (!confirm(`Simpan jadwal Bos Dunia: BUKA ${wbFmtDur(settings.battle_seconds)}, ISTIRAHAT ${settings.interval_seconds > settings.battle_seconds ? wbFmtDur(settings.interval_seconds - settings.battle_seconds) : "0 menit"}?`)) return;
   await gameAdminRequest("save_world_boss_settings", { settings, reason });
-  admin$("wbStatus").textContent = "Tersimpan. Game membaca jadwal baru dalam beberapa detik.";
+  admin$("wbStatus").textContent = "Tersimpan dan langsung diterapkan ke pertarungan berjalan. Game membaca nilai baru dalam beberapa detik.";
 });
 admin$("btnWbOpenNow").onclick = () => wbRun(admin$("btnWbOpenNow"), async () => {
   const reason = requiredReason("wbReason");
-  const first = admin$("wbBosses").value.split(",").map(x => x.trim()).filter(Boolean)[0] || undefined;
+  const first = admin$("wbOpenBoss").value || admin$("wbBosses").value.split(",").map(x => x.trim()).filter(Boolean)[0] || undefined;
   if (!confirm("Buka Bos Dunia SEKARANG? Pertarungan yang sedang berjalan diakhiri dan HP boss diisi penuh.")) return;
   await gameAdminRequest("world_boss_open_now", { boss_name: first, reason });
 });

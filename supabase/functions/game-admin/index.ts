@@ -1,3 +1,4 @@
+// v1.1.9: statistik boss + regen_per_sec + damage_factor PER BOSS; Simpan langsung berlaku ke pertarungan yang sedang berjalan (rpc game_wb_admin_apply_boss_stats). Wajib jalankan SQL GABUNGAN v1_1_9 lebih dulu.
 // v1.1.8: Bos Dunia: statistik HP/serangan/armor PER BOSS (save_world_boss_settings menerima boss_stats; get_world_boss_admin mengembalikan boss_stats). Wajib jalankan SQL GABUNGAN v1_1_8 lebih dulu.
 // v1.1.4: LOG ERROR per kategori. Aksi baru: list_error_logs, get_error_log, resolve_error_logs, delete_error_logs. Error function ini sendiri juga dicatat otomatis. Wajib jalankan SQL GABUNGAN v1_1_4 lebih dulu.
 // v1.1.3: Edit Kode Hadiah (update_reward_code) + Hapus Kode Hadiah (delete_reward_code); siaran admin lewat REST (lebih cepat).
@@ -772,6 +773,12 @@ async function saveWorldBossSettings(body: Record<string, unknown>) {
         total_hp: wbIntRange(r.total_hp, 1, 2000000000, `HP ${name}`),
         attack: wbIntRange(r.attack, 1, 1000000, `Serangan ${name}`),
         armor: wbIntRange(r.armor, 0, 1000000, `Armor ${name}`),
+        regen_per_sec: r.regen_per_sec === undefined || r.regen_per_sec === "" ? 0 : wbIntRange(r.regen_per_sec, 0, 100000000, `Regenerasi HP ${name}`),
+        damage_factor: r.damage_factor === undefined || r.damage_factor === null || r.damage_factor === "" ? null : (() => {
+          const f = Number(r.damage_factor);
+          if (!(f > 0 && f <= 1000)) throw new Error(`Pengali damage ${name} harus > 0 dan <= 1000 (kosongkan untuk nilai umum).`);
+          return f;
+        })(),
         updated_at: new Date().toISOString(),
       };
     });
@@ -779,7 +786,14 @@ async function saveWorldBossSettings(body: Record<string, unknown>) {
   }
   // Constraint database (interval >= durasi) ikut menjaga konsistensi; pesan galat dari Postgres diteruskan apa adanya.
   const saved = await requireData<any>(service.from("game_wb_settings").update(patch).eq("id", 1).select("*").single());
-  return { settings: saved };
+  // v1.1.9: statistik baru langsung dipakai pertarungan yang sedang berjalan (HP sisa mengikuti proporsi).
+  let applied = 0;
+  if (src.boss_stats !== undefined) {
+    const ap = await service.rpc("game_wb_admin_apply_boss_stats");
+    if (ap.error) throw Object.assign(new Error("Statistik tersimpan, tetapi gagal diterapkan ke pertarungan berjalan. Jalankan SQL GABUNGAN v1_1_9. (" + ap.error.message + ")"), { status: 503 });
+    applied = Number(ap.data) || 0;
+  }
+  return { settings: saved, applied_matches: applied };
 }
 async function worldBossOpenNow(body: Record<string, unknown>) {
   cleanText(body.reason, 4, 500, "Alasan membuka Bos Dunia");

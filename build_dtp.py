@@ -124,6 +124,22 @@ def patch_local_auth():
     run([sys.executable, patcher])
 
 
+def patch_stage_9_10():
+    # v1.1.9: bos baru (alchemist) sesudah centaur di stage 9-10.
+    patcher = os.path.join(TOOLS, "patch_v1_1_9_stage_9_10.py")
+    if not os.path.isfile(patcher):
+        sys.exit("Script patch stage 9-10 tidak ditemukan: " + patcher)
+    run([sys.executable, patcher])
+
+
+def patch_boss_centaur():
+    # v1.1.9: Centaur jadi pilihan ketiga Bos Dunia.
+    patcher = os.path.join(TOOLS, "patch_v1_1_9_boss_centaur.py")
+    if not os.path.isfile(patcher):
+        sys.exit("Script patch boss centaur tidak ditemukan: " + patcher)
+    run([sys.executable, patcher])
+
+
 def patch_world_boss():
     # v1.1.0: 7 permintaan Bos Dunia bawaan game (world_boss_*.php) -> server lokal 127.0.0.1:7391 -> Edge Function.
     patcher = os.path.join(TOOLS, "patch_v1_1_0_world_boss.py")
@@ -236,6 +252,8 @@ def main():
     patch_local_auth()
     patch_chat_gate()
     patch_world_boss()
+    patch_stage_9_10()
+    patch_boss_centaur()
     patch_arena()
     patch_batas_akun()
     patch_sync()

@@ -1,3 +1,4 @@
+// v1.1.9: Bos Dunia: HP boss regenerasi, statistik/damage per boss dari admin (Centaur, Alchemist, Beholder). Logika JSON tidak berubah; ping kini ikut memeriksa SQL v1_1_9. Wajib jalankan SQL GABUNGAN v1_1_9 lebih dulu.
 // v1.1.7: ARENA / Pertandingan Peringkat online (pemain asli + bot). Menambah aksi pv_up, pv_opp, pv_start, pv_top, pv_rec, pv_find. Wajib jalankan SQL GABUNGAN v1_1_7 (BAGIAN 6d) lebih dulu.
 // v1.1.4: LOG ERROR otomatis ke tabel game_error_logs (kategori edge_player/auth/database) + aksi report_client_error (laporan crash/error dari APK). Wajib jalankan SQL GABUNGAN v1_1_4 lebih dulu.
 // v1.1.3: SALDO INSTAN ke admin. sync_native_wallet = 1 RPC + 1 siaran REST berisi saldo baru. Wajib jalankan SQL GABUNGAN v1_1_3 lebih dulu.
@@ -1018,11 +1019,16 @@ Deno.serve(async (request: Request) => {
       // v1.1.0: pastikan fungsi Bos Dunia ada (uuid nol tidak punya data, tetapi fungsi harus bisa dipanggil).
       const { error: wbError } = await service.rpc("game_wb_view", { p_player: "00000000-0000-0000-0000-000000000000" });
       checks["fungsi game_wb_view"] = wbError ? `GAGAL: ${wbError.message}` : "ok";
+      // v1.1.9: kolom regenerasi boss + fungsi pemulihan HP (SQL v1_1_9, BAGIAN 6g).
+      const { error: regenColError } = await service.from("game_wb_boss_stats").select("boss_name,regen_per_sec,damage_factor").limit(1);
+      checks["boss_stats.regen_per_sec/damage_factor"] = regenColError ? `GAGAL: ${regenColError.message}` : "ok";
+      const { error: regenFnError } = await service.rpc("game_wb_apply_regen");
+      checks["fungsi game_wb_apply_regen"] = regenFnError ? `GAGAL: ${regenFnError.message}` : "ok";
       // v1.1.7: pastikan fungsi Arena ada (hanya membaca papan peringkat).
       const { error: pvError } = await service.rpc("game_arena_top", { p_limit: 1 });
       checks["fungsi game_arena_top"] = pvError ? `GAGAL: ${pvError.message}` : "ok";
       const allOk = Object.values(checks).every((v) => v === "ok");
-      return json({ ok: allOk, data: { version: "1.1.7-arena", login: "nama pengguna + kata sandi", guest_code: true, bos_dunia: "wb_*", arena: "pv_*", checks } }, allOk ? 200 : 500);
+      return json({ ok: allOk, data: { version: "1.1.9-bos-regen+1.1.7-arena", login: "nama pengguna + kata sandi", guest_code: true, bos_dunia: "wb_*", arena: "pv_*", checks } }, allOk ? 200 : 500);
     }
     // v1.0.9: Kode Hadiah boleh dipakai TANPA login.
     if (action === "redeem_code_guest") {
