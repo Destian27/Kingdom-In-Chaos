@@ -117,6 +117,15 @@ public class DtpApp extends Application implements Application.ActivityLifecycle
             @Override public void run() { CrashUploader.uploadPendingAsync(self); }
         }, 20000);
         registerActivityLifecycleCallbacks(this);
+        // v1.1.6: sambungkan ulang sesi akun ke server di latar belakang (login otomatis bila token hilang/kedaluwarsa).
+        Thread session = new Thread(new Runnable() {
+            @Override public void run() {
+                try { new PlayerBackend(self).ensureSession(); } catch (RuntimeException ignored) { }
+                GameOnlineOverlay.refreshAccountChip();
+            }
+        }, "kic-session-restore");
+        session.setDaemon(true);
+        session.start();
     }
 
     private void check(final Activity a) {

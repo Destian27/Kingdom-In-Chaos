@@ -65,11 +65,13 @@ public final class PlayerBackend {
     /** Keluar: hapus token sesi dari perangkat. Kata sandi tidak pernah disimpan di perangkat. */
     public void clearAccount() {
         prefs.edit().remove(KEY_TOKEN).remove(KEY_NAME).apply();
+        CredentialVault.clear(context);
     }
 
     /** v1.0.8: sama dengan clearAccount() tetapi sinkron (commit) agar tidak hilang bila proses langsung dimatikan. */
     public void clearAccountNow() {
         prefs.edit().remove(KEY_TOKEN).remove(KEY_NAME).commit();
+        CredentialVault.clear(context);
     }
 
     /** Daftar akun baru: nama pengguna + kata sandi (4-30). Server menyimpan kata sandi hanya sebagai hash. */
@@ -96,6 +98,7 @@ public final class PlayerBackend {
         String name = profile == null ? "" : profile.optString("nickname", "");
         if (name.isEmpty() && nickname != null) name = nickname.trim();
         prefs.edit().putString(KEY_TOKEN, token).putString(KEY_NAME, name).apply();
+        CredentialVault.save(context, nickname == null ? "" : nickname.trim(), password); // v1.1.6: pemulihan sesi otomatis
         CrashUploader.uploadPendingAsync(context); // v1.1.4: kirim laporan crash yang tertunda sejak sebelum login
         return result;
     }
@@ -215,14 +218,47 @@ public final class PlayerBackend {
 
     private JSONObject requestSavedAccount(String action, JSONObject body) throws IOException {
         String token = prefs.getString(KEY_TOKEN, "");
+        // v1.1.6: sesi hilang -> masuk ulang otomatis dengan akun yang tersimpan (terenkripsi).
+        if (token == null || token.trim().isEmpty()) token = autoLogin();
         if (token == null || token.trim().isEmpty()) throw new IOException("Silakan masuk dengan akun terlebih dahulu.");
         try {
             return playerRequest(action, body, token.trim());
         } catch (IOException e) {
             String message = e.getMessage();
-            // Token ditolak server (kedaluwarsa/tidak valid): hapus agar pemain diminta masuk lagi.
-            if (message != null && message.startsWith("[HTTP 401]")) clearAccount();
+            // Token ditolak server (kedaluwarsa/tidak valid): masuk ulang otomatis sekali, lalu ulangi permintaan.
+            if (message != null && message.startsWith("[HTTP 401]")) {
+                prefs.edit().remove(KEY_TOKEN).apply();
+                String fresh = autoLogin();
+                if (fresh != null && !fresh.trim().isEmpty()) return playerRequest(action, body, fresh.trim());
+            }
             throw e;
+        }
+    }
+
+    /** v1.1.6: masuk ulang memakai kredensial tersimpan. Kata sandi salah (401) -> kredensial dibuang. Galat jaringan -> dibiarkan. */
+    private synchronized String autoLogin() {
+        String current = prefs.getString(KEY_TOKEN, "");
+        if (current != null && !current.trim().isEmpty()) return current; // sudah dipulihkan thread lain
+        String[] saved = CredentialVault.load(context);
+        if (saved == null) return null;
+        try {
+            authenticate("login", saved[0], saved[1]);
+            return prefs.getString(KEY_TOKEN, "");
+        } catch (IOException e) {
+            String m = e.getMessage();
+            if (m != null && m.startsWith("[HTTP 401]")) CredentialVault.clear(context);
+            return null;
+        }
+    }
+
+    /** v1.1.6: dipanggil saat aplikasi dibuka / layar bos dibuka agar status "sudah login" tersambung ke server. */
+    public boolean ensureSession() {
+        try {
+            if (hasAccount()) { getState(); return hasAccount(); } // uji token; 401 memicu login ulang otomatis
+            String t = autoLogin();
+            return t != null && !t.trim().isEmpty();
+        } catch (IOException e) {
+            return hasAccount();
         }
     }
 
