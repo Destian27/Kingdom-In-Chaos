@@ -29,6 +29,17 @@ public final class AccountSession {
 
     private AccountSession() { }
 
+    /** v1.1.8: nama pengguna yang tercatat di game (untuk mengisi dialog Sambungkan akun). Kosong bila tidak ada. */
+    static String nativeUsername(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(NATIVE_PREFS, Context.MODE_PRIVATE);
+            Object value = prefs.getAll().get(NATIVE_ACCOUNT_KEYS[1]);
+            return value instanceof String ? ((String) value).trim() : "";
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
     /** True bila game sendiri mencatat akun yang masuk (salah satu kunci akun berisi nilai). */
     public static boolean nativeAccountPresent(Context context) {
         try {

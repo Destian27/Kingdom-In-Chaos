@@ -11,6 +11,9 @@
 - libgame.so di folder kingdom-in-chaos-decompiled SUDAH ditambal di zip ini.
 - Catatan jujur: bila game ternyata memakai URL lain untuk Sinkronkan, toast sukses tetap muncul tanpa memanggil /sync (login otomatis tetap jalan saat app dibuka & saat bos dibuka).
 
+## Toast "Silakan masuk dengan akun terlebih dahulu" di layar bos
+Itu datang dari APK (tidak ada token sesi DTP & belum ada kredensial tersimpan), BUKAN dari SQL/TS. Perbaikan: PlayerBackend mencoba SEKALI memakai akun yang sudah tersimpan di game (kunci native 2 & 3 = username & password). Bila tidak cocok: Ganti Akun -> Masuk sekali (kredensial lalu tersimpan terenkripsi).
+
 ## Pasang
 Pakai zip ini penuh (ada CredentialVault, LocalAuthServer, PlayerBackend, DtpApp, patch libgame.so), build APK ulang. Tidak perlu ubah SQL/function.
 Akun harus login SEKALI lagi setelah update (agar kata sandi masuk vault).

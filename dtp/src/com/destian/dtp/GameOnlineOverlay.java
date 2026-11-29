@@ -15,7 +15,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.text.InputType;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -24,6 +26,7 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.text.NumberFormat;
 import java.util.Locale;
@@ -271,6 +274,81 @@ public final class GameOnlineOverlay {
                     View content = activity.findViewById(android.R.id.content);
                     if (content instanceof FrameLayout) addAccountChip(activity, (FrameLayout) content);
                 } catch (Throwable ignored) { }
+            }
+        });
+    }
+
+    private static volatile boolean reconnectShowing = false;
+
+    /**
+     * v1.1.8: akun tampil di game tetapi sesi server hilang dan kata sandi tidak tersimpan (mis. akun masuk sebelum v1.1.6).
+     * Tombol Sinkronkan / Mulai Bos memanggil ini: dialog meminta kata sandi SEKALI, login ke server, lalu kata sandi
+     * disimpan terenkripsi (CredentialVault) sehingga seterusnya tersambung otomatis.
+     */
+    public static void promptReconnect() {
+        WeakReference<Activity> ref = activeActivity;
+        final Activity activity = ref == null ? null : ref.get();
+        if (activity == null || reconnectShowing) return;
+        reconnectShowing = true;
+        activity.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (activity.isFinishing()) { reconnectShowing = false; return; }
+                    final Context app = activity.getApplicationContext();
+                    String saved = new PlayerBackend(app).getSavedAccountName();
+                    if (saved == null || saved.isEmpty()) saved = AccountSession.nativeUsername(app);
+                    LinearLayout box = new LinearLayout(activity);
+                    box.setOrientation(LinearLayout.VERTICAL);
+                    box.setPadding(dp(activity, 20), dp(activity, 8), dp(activity, 20), 0);
+                    final EditText user = new EditText(activity);
+                    user.setHint("Nama pengguna");
+                    user.setSingleLine(true);
+                    user.setText(saved == null ? "" : saved);
+                    final EditText pass = new EditText(activity);
+                    pass.setHint("Kata sandi");
+                    pass.setSingleLine(true);
+                    pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                    box.addView(user);
+                    box.addView(pass);
+                    new AlertDialog.Builder(activity)
+                            .setTitle("Sambungkan akun")
+                            .setMessage("Akun belum tersambung ke server. Masukkan kata sandi sekali; setelah itu tersambung otomatis.")
+                            .setView(box)
+                            .setPositiveButton("Sambungkan", new DialogInterface.OnClickListener() {
+                                @Override public void onClick(DialogInterface dialog, int which) {
+                                    final String u = user.getText().toString().trim();
+                                    final String p = pass.getText().toString();
+                                    new Thread(new Runnable() {
+                                        @Override public void run() {
+                                            String message;
+                                            try {
+                                                new PlayerBackend(app).login(u, p);
+                                                message = "Akun tersambung ke server. Silakan coba lagi.";
+                                            } catch (IOException e) {
+                                                String m = e.getMessage();
+                                                message = m != null && m.startsWith("[HTTP 401]")
+                                                        ? "Nama pengguna atau kata sandi salah."
+                                                        : "Gagal tersambung. Periksa internet lalu coba lagi.";
+                                            }
+                                            final String shown = message;
+                                            activity.runOnUiThread(new Runnable() {
+                                                @Override public void run() {
+                                                    try { Toast.makeText(app, shown, Toast.LENGTH_LONG).show(); } catch (RuntimeException ignored) { }
+                                                    refreshAccountChip();
+                                                }
+                                            });
+                                        }
+                                    }, "kic-reconnect").start();
+                                }
+                            })
+                            .setNegativeButton("Batal", null)
+                            .setOnDismissListener(new DialogInterface.OnDismissListener() {
+                                @Override public void onDismiss(DialogInterface dialog) { reconnectShowing = false; }
+                            })
+                            .show();
+                } catch (RuntimeException e) {
+                    reconnectShowing = false;
+                }
             }
         });
     }

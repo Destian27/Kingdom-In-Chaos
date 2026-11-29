@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Admin Kingdom In Chaos DTP — v17.14.18 Panel Terpisah</title>
+<title>Admin Kingdom In Chaos DTP — v1.1.8</title>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
 :root{--blue:#1d4ed8;--blue-d:#1e3a8a;--blue-l:#eff6ff;--line:#cfdcf5;--ink:#0f1f45;--mute:#5b6b8f;--red:#b42318;--ok:#067647}
@@ -218,6 +218,7 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
     <button type="button" data-go="surat"><i>✉️</i>Surat</button>
     <button type="button" data-go="aktivitas"><i>📜</i>Aktivitas</button>
     <button type="button" data-go="boss"><i>👹</i>Boss Gua</button>
+    <button type="button" data-go="wb"><i>🌍</i>Bos Dunia</button>
     <button type="button" data-go="event"><i>🛒</i>Event Shop</button>
     <button type="button" data-go="error"><i>🚨</i>Error &amp; Log<span id="navErrBadge" class="errBadge hide"></span></button>
   </nav>
@@ -425,6 +426,49 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
           <div class="tableWrap"><table><thead><tr><th>Waktu</th><th>Aksi</th><th>Admin</th><th>Alasan</th></tr></thead><tbody id="eventStoreLogRows"><tr><td colspan="4">Belum ada riwayat.</td></tr></tbody></table></div>
         </div>
       </div></section>
+  <section class="page hide" id="page-wb"><div class="card" id="worldBossAdminCard">
+      <p class="sectionTitle">Bos Dunia — jadwal Mulai &amp; Istirahat</p>
+      <p class="mini">Tombol "mulai" di game hanya menyala saat jendela <b>Buka</b>. Di luar itu game menampilkan hitung mundur "Pertarungan berikutnya". Siklus berulang: Buka → Istirahat → Buka … dihitung dari waktu patokan. Perubahan dibaca game dalam hitungan detik.</p>
+      <div class="chips" id="wbStatusChips"></div>
+      <p class="mini" id="wbStatus">Belum dimuat.</p>
+
+      <p class="sectionTitle" style="margin-top:16px;font-size:15px">Jadwal</p>
+      <label class="chk"><input type="checkbox" id="wbEnabled"> Bos Dunia aktif (bila dimatikan, selalu Istirahat)</label>
+      <div class="row">
+        <div><label for="wbOpenH">Lama BUKA (jam)</label><input id="wbOpenH" type="number" min="0" max="24" step="1" inputmode="numeric"></div>
+        <div><label for="wbOpenM">Lama BUKA (menit)</label><input id="wbOpenM" type="number" min="0" max="59" step="1" inputmode="numeric"></div>
+      </div>
+      <div class="row">
+        <div><label for="wbRestH">Lama ISTIRAHAT (jam)</label><input id="wbRestH" type="number" min="0" max="168" step="1" inputmode="numeric"></div>
+        <div><label for="wbRestM">Lama ISTIRAHAT (menit)</label><input id="wbRestM" type="number" min="0" max="59" step="1" inputmode="numeric"></div>
+      </div>
+      <label for="wbAnchor">Patokan siklus pertama (WIB)</label><input id="wbAnchor" type="datetime-local">
+      <div class="chips" id="wbPresets">
+        <button type="button" class="ghost" data-oh="24" data-om="0" data-rh="0" data-rm="0">Selalu buka (24 jam)</button>
+        <button type="button" class="ghost" data-oh="1" data-om="0" data-rh="3" data-rm="0">Buka 1 jam / istirahat 3 jam</button>
+        <button type="button" class="ghost" data-oh="2" data-om="0" data-rh="2" data-rm="0">Buka 2 jam / istirahat 2 jam</button>
+        <button type="button" class="ghost" data-oh="12" data-om="0" data-rh="12" data-rm="0">Buka 12 jam / istirahat 12 jam</button>
+      </div>
+      <div class="safeNote" id="wbPreview">Pratinjau jadwal muncul setelah dimuat.</div>
+
+      <p class="sectionTitle" style="margin-top:16px;font-size:15px">Boss</p>
+      <label for="wbBosses">Urutan nama boss (pisahkan koma; saat ini game punya: alchemist, beholder)</label><input id="wbBosses" maxlength="200" placeholder="alchemist, beholder">
+      <div class="row">
+        <div><label for="wbHp">HP boss</label><input id="wbHp" type="number" min="1" max="2000000000" inputmode="numeric"></div>
+        <div><label for="wbAtk">Serangan</label><input id="wbAtk" type="number" min="1" max="1000000" inputmode="numeric"></div>
+        <div><label for="wbArmor">Armor</label><input id="wbArmor" type="number" min="0" max="1000000" inputmode="numeric"></div>
+      </div>
+      <label for="wbReason">Alasan perubahan (wajib, minimal 4 karakter)</label><input id="wbReason" maxlength="500" autocomplete="off" placeholder="Contoh: bos dibuka sepanjang hari">
+      <div class="toolbar">
+        <button type="button" id="btnWbSave">Simpan jadwal &amp; boss</button>
+        <button type="button" class="ghost" id="btnWbOpenNow">Buka SEKARANG</button>
+        <button type="button" class="ghost" id="btnWbEndNow">Akhiri sekarang</button>
+        <button type="button" class="ghost" id="btnWbReload">Muat ulang</button>
+      </div>
+      <p class="sectionTitle" style="margin-top:16px;font-size:15px">Pertarungan terakhir</p>
+      <div class="tableWrap"><table style="min-width:640px"><thead><tr><th>ID</th><th>Boss</th><th>Mulai</th><th>Selesai</th><th>HP sisa / total</th></tr></thead><tbody id="wbMatchRows"><tr><td colspan="5">Belum dimuat.</td></tr></tbody></table></div>
+      <div class="safeNote">Butuh SQL GABUNGAN v1_1_7 (BAGIAN 6 / 6e) sudah dijalankan. "Buka SEKARANG" mengakhiri pertarungan yang berjalan dan membuka yang baru selama lama BUKA di atas, lengkap dengan HP penuh.</div>
+    </div></section>
 </main>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -455,6 +499,7 @@ const PAGES = {
   surat: ["Surat Hadiah", "Kirim hadiah ke kotak surat pemain"],
   aktivitas: ["Aktivitas", "Riwayat admin dan pemain"],
   boss: ["Boss Gua", "Jadwal dan panggilan Boss"],
+  wb: ["Bos Dunia", "Jadwal buka (Mulai) dan istirahat, boss, HP"],
   event: ["Event Shop", "Katalog toko event"],
   error: ["Error & Log", "Error server dan game, dipisah per kategori"]
 };
@@ -471,6 +516,8 @@ function goPage(name) {
   window.scrollTo(0, 0);
   if (name !== "maintenance" && !dashboardOpen && typeof openPlayerDashboard === "function") openPlayerDashboard();
   else if (name === "error" && dashboardOpen && typeof loadErrorLogs === "function") loadErrorLogs().catch(() => {});
+
+  if (name === "wb" && typeof loadWorldBossAdmin === "function") loadWorldBossAdmin().catch(() => {});
 }
 function showPanel() {
   $("boot").classList.add("hide"); $("login").classList.add("hide");
@@ -1501,6 +1548,128 @@ admin$("btnEventStoreSave").onclick = async () => {
   finally { btn.disabled = false; }
 };
 
+
+// ---------------- v1.1.8: Bos Dunia (jadwal Buka/Istirahat) ----------------
+let wbLoaded = null;
+const WB_WIB = 7 * 3600 * 1000;
+function wbToLocalInput(iso) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  return new Date(t + WB_WIB).toISOString().slice(0, 16);
+}
+function wbFromLocalInput(v) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v || "")) throw new Error("Patokan siklus belum diisi.");
+  const t = Date.parse(v + ":00+07:00");
+  if (!Number.isFinite(t)) throw new Error("Patokan siklus tidak valid.");
+  return new Date(t).toISOString();
+}
+function wbSplit(seconds) { const m = Math.floor(seconds / 60); return [Math.floor(m / 60), m % 60]; }
+function wbDurations() {
+  const n = id => { const v = Number(admin$(id).value); return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0; };
+  const open = n("wbOpenH") * 3600 + n("wbOpenM") * 60;
+  const rest = n("wbRestH") * 3600 + n("wbRestM") * 60;
+  return { open, rest, interval: open + rest };
+}
+function wbFmtDur(s) { const [h, m] = wbSplit(s); return (h ? h + " jam " : "") + (m ? m + " menit" : (h ? "" : "0 menit")); }
+function wbFmtWib(ms) { return new Date(ms + WB_WIB).toISOString().replace("T", " ").slice(0, 16) + " WIB"; }
+function wbRenderPreview() {
+  const box = admin$("wbPreview"); if (!box) return;
+  const d = wbDurations();
+  let problem = "";
+  if (d.open < 60 || d.open > 86400) problem = "Lama BUKA harus 1 menit sampai 24 jam.";
+  else if (d.interval > 604800) problem = "Buka + Istirahat maksimal 7 hari.";
+  if (problem) { box.textContent = problem; return; }
+  let anchor;
+  try { anchor = Date.parse(wbFromLocalInput(admin$("wbAnchor").value)); } catch (e) { box.textContent = e.message; return; }
+  const now = Date.now();
+  let idx = now < anchor ? 0 : Math.floor((now - anchor) / (d.interval * 1000));
+  const lines = [];
+  for (let i = 0; i < 4; i++) {
+    const s = anchor + (idx + i) * d.interval * 1000;
+    lines.push(`• BUKA ${wbFmtWib(s)} → ${wbFmtWib(s + d.open * 1000)}`);
+  }
+  box.innerHTML = `Siklus: BUKA ${escapeHtml(wbFmtDur(d.open))} lalu ISTIRAHAT ${escapeHtml(d.rest ? wbFmtDur(d.rest) : "0 menit (selalu buka)")}.<br>${lines.map(escapeHtml).join("<br>")}`;
+}
+function wbFill(s) {
+  admin$("wbEnabled").checked = !!s.enabled;
+  const [oh, om] = wbSplit(Number(s.battle_seconds) || 3600);
+  const [rh, rm] = wbSplit(Math.max(0, (Number(s.interval_seconds) || 14400) - (Number(s.battle_seconds) || 3600)));
+  admin$("wbOpenH").value = oh; admin$("wbOpenM").value = om; admin$("wbRestH").value = rh; admin$("wbRestM").value = rm;
+  admin$("wbAnchor").value = wbToLocalInput(s.anchor_at);
+  admin$("wbBosses").value = Array.isArray(s.boss_names) ? s.boss_names.join(", ") : "";
+  admin$("wbHp").value = s.total_hp; admin$("wbAtk").value = s.attack; admin$("wbArmor").value = s.armor;
+  wbRenderPreview();
+}
+function wbRenderMatches(rows, active) {
+  const tb = admin$("wbMatchRows");
+  const list = Array.isArray(rows) ? rows : [];
+  tb.innerHTML = list.length ? list.map(m => `<tr><td>${escapeHtml(m.match_id)}${active && active.match_id === m.match_id ? " ●" : ""}</td><td>${escapeHtml(m.boss_name)}</td><td>${escapeHtml(formatDate(m.starts_at))}</td><td>${escapeHtml(formatDate(m.ends_at))}</td><td>${escapeHtml(Number(m.cur_hp).toLocaleString("id-ID"))} / ${escapeHtml(Number(m.total_hp).toLocaleString("id-ID"))}</td></tr>`).join("")
+    : '<tr><td colspan="5">Belum ada pertarungan.</td></tr>';
+}
+async function loadWorldBossAdmin() {
+  const status = admin$("wbStatus"); if (!status) return;
+  status.textContent = "Memuat...";
+  try {
+    const res = await gameAdminRequest("get_world_boss_admin");
+    wbLoaded = res;
+    wbFill(res.settings || {});
+    wbRenderMatches(res.matches, res.active_match);
+    const act = res.active_match;
+    admin$("wbStatusChips").innerHTML = act
+      ? `<button type="button" class="on">SEDANG BUKA · ${escapeHtml(act.boss_name)} · berakhir ${escapeHtml(formatDate(act.ends_at))}</button>`
+      : `<button type="button" class="ghost">${res.settings && res.settings.enabled ? "ISTIRAHAT" : "NONAKTIF"} (tombol mulai di game abu-abu)</button>`;
+    status.textContent = "Dimuat " + new Date().toLocaleTimeString("id-ID") + ".";
+  } catch (e) {
+    status.textContent = /Bos Dunia belum ada|game_wb/i.test(e.message) ? "Tabel Bos Dunia belum ada: jalankan SQL GABUNGAN v1_1_7 di Supabase. (" + e.message + ")" : e.message;
+  }
+}
+function wbCollect() {
+  const d = wbDurations();
+  if (d.open < 60 || d.open > 86400) throw new Error("Lama BUKA harus 1 menit sampai 24 jam.");
+  if (d.interval > 604800) throw new Error("Buka + Istirahat maksimal 7 hari.");
+  const bosses = admin$("wbBosses").value.split(",").map(x => x.trim()).filter(Boolean);
+  if (!bosses.length) throw new Error("Isi minimal satu nama boss.");
+  return {
+    enabled: admin$("wbEnabled").checked,
+    battle_seconds: d.open, interval_seconds: d.interval,
+    anchor_at: wbFromLocalInput(admin$("wbAnchor").value),
+    boss_names: bosses,
+    total_hp: Number(admin$("wbHp").value), attack: Number(admin$("wbAtk").value), armor: Number(admin$("wbArmor").value)
+  };
+}
+async function wbRun(btn, fn) {
+  const status = admin$("wbStatus"); btn.disabled = true;
+  try { await fn(); await loadWorldBossAdmin(); refreshActivityQuietly && refreshActivityQuietly(); }
+  catch (e) { status.textContent = e.message; }
+  finally { btn.disabled = false; }
+}
+document.querySelectorAll("#wbPresets button").forEach(b => b.onclick = () => {
+  admin$("wbOpenH").value = b.dataset.oh; admin$("wbOpenM").value = b.dataset.om;
+  admin$("wbRestH").value = b.dataset.rh; admin$("wbRestM").value = b.dataset.rm;
+  if (b.dataset.oh === "24" && wbLoaded && wbLoaded.settings) {
+    const a = new Date(); a.setUTCHours(0, 0, 0, 0); admin$("wbAnchor").value = wbToLocalInput(new Date(a.getTime() - 86400000).toISOString());
+  }
+  wbRenderPreview();
+});
+["wbOpenH", "wbOpenM", "wbRestH", "wbRestM", "wbAnchor"].forEach(id => admin$(id).addEventListener("input", wbRenderPreview));
+admin$("btnWbReload").onclick = () => loadWorldBossAdmin();
+admin$("btnWbSave").onclick = () => wbRun(admin$("btnWbSave"), async () => {
+  const settings = wbCollect(); const reason = requiredReason("wbReason");
+  if (!confirm(`Simpan jadwal Bos Dunia: BUKA ${wbFmtDur(settings.battle_seconds)}, ISTIRAHAT ${settings.interval_seconds > settings.battle_seconds ? wbFmtDur(settings.interval_seconds - settings.battle_seconds) : "0 menit"}?`)) return;
+  await gameAdminRequest("save_world_boss_settings", { settings, reason });
+  admin$("wbStatus").textContent = "Tersimpan. Game membaca jadwal baru dalam beberapa detik.";
+});
+admin$("btnWbOpenNow").onclick = () => wbRun(admin$("btnWbOpenNow"), async () => {
+  const reason = requiredReason("wbReason");
+  const first = admin$("wbBosses").value.split(",").map(x => x.trim()).filter(Boolean)[0] || undefined;
+  if (!confirm("Buka Bos Dunia SEKARANG? Pertarungan yang sedang berjalan diakhiri dan HP boss diisi penuh.")) return;
+  await gameAdminRequest("world_boss_open_now", { boss_name: first, reason });
+});
+admin$("btnWbEndNow").onclick = () => wbRun(admin$("btnWbEndNow"), async () => {
+  const reason = requiredReason("wbReason");
+  if (!confirm("Akhiri pertarungan Bos Dunia yang sedang berjalan sekarang?")) return;
+  await gameAdminRequest("world_boss_end_now", { reason });
+});
 </script>
 </body>
 </html>

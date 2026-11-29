@@ -191,6 +191,15 @@ public final class PlayerBackend {
         return requestSavedAccount(action, params == null ? new JSONObject() : params);
     }
 
+    /**
+     * v1.1.7: Arena (Pertandingan Peringkat). Aksi pv_up, pv_opp, pv_start, pv_top, pv_rec, pv_find.
+     * Balasan sudah berupa JSON yang dibaca game (disusun Edge Function google-player v1.1.7).
+     */
+    public JSONObject arena(String action, JSONObject params) throws IOException {
+        if (action == null || !action.matches("pv_[a-z]{2,8}")) throw new IOException("Aksi Arena tidak valid.");
+        return requestSavedAccount(action, params == null ? new JSONObject() : params);
+    }
+
     /** v1.1.4: kirim laporan crash/error game ke admin (panel Error & Log). Butuh akun yang sedang masuk. */
     public void reportClientError(String kind, String message, String detail, String clientAction, String appVersion) throws IOException {
         JSONObject body = new JSONObject();
@@ -240,6 +249,7 @@ public final class PlayerBackend {
         String current = prefs.getString(KEY_TOKEN, "");
         if (current != null && !current.trim().isEmpty()) return current; // sudah dipulihkan thread lain
         String[] saved = CredentialVault.load(context);
+        if (saved == null) saved = nativeCredentialsOnce(); // akun yang sudah tersimpan di game sebelum v1.1.6
         if (saved == null) return null;
         try {
             authenticate("login", saved[0], saved[1]);
@@ -251,6 +261,30 @@ public final class PlayerBackend {
         }
     }
 
+    private static volatile boolean nativeTried = false;
+
+    /**
+     * v1.1.6: akun yang sudah masuk sebelum update hanya tersimpan di game (Cocos2dxPrefsFile; urutan kunci =
+     * uid, username, password, nickname, image, region seperti parameter modify.php). Dicoba SEKALI per proses
+     * (agar tidak memicu penguncian percobaan salah di server); bila cocok, hasil login masuk ke CredentialVault.
+     */
+    private String[] nativeCredentialsOnce() {
+        if (nativeTried) return null;
+        nativeTried = true;
+        try {
+            SharedPreferences np = context.getSharedPreferences(AccountSession.NATIVE_PREFS, Context.MODE_PRIVATE);
+            Object u = np.getAll().get(AccountSession.NATIVE_ACCOUNT_KEYS[1]);
+            Object p = np.getAll().get(AccountSession.NATIVE_ACCOUNT_KEYS[2]);
+            if (!(u instanceof String) || !(p instanceof String)) return null;
+            String user = ((String) u).trim(), pass = (String) p;
+            if (user.length() < 3 || user.length() > 30 || pass.isEmpty() || pass.length() > 60) return null;
+            if (!user.matches("[\\p{L}\\p{N}_.\\-]+")) return null;
+            return new String[]{user, pass};
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     /** v1.1.6: dipanggil saat aplikasi dibuka / layar bos dibuka agar status "sudah login" tersambung ke server. */
     public boolean ensureSession() {
         try {
@@ -258,7 +292,7 @@ public final class PlayerBackend {
             String t = autoLogin();
             return t != null && !t.trim().isEmpty();
         } catch (IOException e) {
-            return hasAccount();
+            return false; // v1.1.8: server tidak terjangkau / sesi ditolak -> jangan mengaku tersambung
         }
     }
 

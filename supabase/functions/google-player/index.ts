@@ -1,3 +1,4 @@
+// v1.1.7: ARENA / Pertandingan Peringkat online (pemain asli + bot). Menambah aksi pv_up, pv_opp, pv_start, pv_top, pv_rec, pv_find. Wajib jalankan SQL GABUNGAN v1_1_7 (BAGIAN 6d) lebih dulu.
 // v1.1.4: LOG ERROR otomatis ke tabel game_error_logs (kategori edge_player/auth/database) + aksi report_client_error (laporan crash/error dari APK). Wajib jalankan SQL GABUNGAN v1_1_4 lebih dulu.
 // v1.1.3: SALDO INSTAN ke admin. sync_native_wallet = 1 RPC + 1 siaran REST berisi saldo baru. Wajib jalankan SQL GABUNGAN v1_1_3 lebih dulu.
 // v1.1.1: batas nama pengguna 3–25 karakter dan kata sandi 4–30 karakter (daftar + masuk).
@@ -730,6 +731,259 @@ async function worldBossAction(identity: Identity, action: string, body: Record<
   throw Object.assign(new Error("Aksi Bos Dunia tidak dikenal."), { status: 404 });
 }
 
+// ---------------- v1.1.7: ARENA (Pertandingan Peringkat online: pemain asli + bot) ----------------
+// Game memanggil 7 alamat /ph/boss/pvp/*.php milik pengembang asli (sudah mati). Sejak APK v1.1.7 alamat itu dialihkan ke
+// server lokal di APK, yang meneruskan ke aksi pv_* di bawah (badan POST multipart diteruskan apa adanya sebagai base64).
+// Format JSON diambil dari bongkaran libgame.so (NetworkManager::onGetOpponentInfoHttpResponse, onStartPvpHttpResponse,
+// onGetPvpTopRankHttpResponse, onGetPvpPkUserInfoHttpResponse, onGetBattleRecordsHttpResponse).
+// <<PV-JSON-BEGIN>>
+const PV_INT_MAX = 2147483647;
+
+function pvInt(value: unknown, min = 0): number {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(PV_INT_MAX, n));
+}
+
+// MD5 murni TypeScript (WebCrypto tidak menyediakan MD5 di semua runtime). Hasil = hex huruf kecil, sama dengan MD5String game.
+function pvMd5(data: Uint8Array): string {
+  const S = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21];
+  const K: number[] = [];
+  for (let i = 0; i < 64; i++) K.push(Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) >>> 0);
+  const len = data.length;
+  const blocks = ((len + 8) >>> 6) + 1;
+  const buf = new Uint8Array(blocks * 64);
+  buf.set(data);
+  buf[len] = 0x80;
+  const bitsLow = (len << 3) >>> 0;
+  const bitsHigh = Math.floor(len / 0x20000000) >>> 0;
+  const end = blocks * 64 - 8;
+  for (let i = 0; i < 4; i++) {
+    buf[end + i] = (bitsLow >>> (8 * i)) & 0xff;
+    buf[end + 4 + i] = (bitsHigh >>> (8 * i)) & 0xff;
+  }
+  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+  const M = new Array<number>(16);
+  for (let blk = 0; blk < blocks; blk++) {
+    const off = blk * 64;
+    for (let j = 0; j < 16; j++) {
+      const p = off + j * 4;
+      M[j] = (buf[p] | (buf[p + 1] << 8) | (buf[p + 2] << 16) | (buf[p + 3] << 24)) >>> 0;
+    }
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F: number, g: number;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+      else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      F = (F + A + K[i] + M[g]) >>> 0;
+      A = D; D = C; C = B;
+      B = (B + (((F << S[i]) | (F >>> (32 - S[i]))) >>> 0)) >>> 0;
+    }
+    a0 = (a0 + A) >>> 0; b0 = (b0 + B) >>> 0; c0 = (c0 + C) >>> 0; d0 = (d0 + D) >>> 0;
+  }
+  let hex = "";
+  for (const word of [a0, b0, c0, d0]) {
+    for (let i = 0; i < 4; i++) hex += ((word >>> (8 * i)) & 0xff).toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+function pvB64Encode(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+function pvB64Decode(text: string): Uint8Array {
+  const binary = atob(text);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+type PvPart = { name: string; filename: string | null; data: Uint8Array };
+
+function pvIndexOf(hay: Uint8Array, needle: Uint8Array, from: number, to = hay.length): number {
+  const last = to - needle.length;
+  outer: for (let i = Math.max(from, 0); i <= last; i++) {
+    for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer;
+    return i;
+  }
+  return -1;
+}
+
+// Parser multipart/form-data per byte (data biner tidak boleh dilewatkan lewat string UTF-8).
+function pvParseMultipart(contentType: string, body: Uint8Array): PvPart[] {
+  const m = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType || "");
+  if (!m) return [];
+  const enc = new TextEncoder();
+  const delim = enc.encode("--" + (m[1] ?? m[2]));
+  const crlf2 = enc.encode("\r\n\r\n");
+  const lf2 = enc.encode("\n\n");
+  const parts: PvPart[] = [];
+  let pos = pvIndexOf(body, delim, 0);
+  while (pos >= 0) {
+    let start = pos + delim.length;
+    if (body[start] === 45 && body[start + 1] === 45) break; // penutup "--"
+    if (body[start] === 13 && body[start + 1] === 10) start += 2;
+    else if (body[start] === 10) start += 1;
+    const next = pvIndexOf(body, delim, start);
+    if (next < 0) break;
+    let end = next;
+    if (end - 2 >= start && body[end - 2] === 13 && body[end - 1] === 10) end -= 2;
+    else if (end - 1 >= start && body[end - 1] === 10) end -= 1;
+    let sep = pvIndexOf(body, crlf2, start, end);
+    let sepLen = 4;
+    if (sep < 0) { sep = pvIndexOf(body, lf2, start, end); sepLen = 2; }
+    if (sep >= 0) {
+      const head = new TextDecoder().decode(body.subarray(start, sep));
+      const nameMatch = /[; ]name="([^"]*)"/i.exec(head);
+      const fileMatch = /filename="([^"]*)"/i.exec(head);
+      parts.push({ name: nameMatch ? nameMatch[1] : "", filename: fileMatch ? fileMatch[1] : null, data: body.slice(sep + sepLen, end) });
+    }
+    pos = next;
+  }
+  return parts;
+}
+
+// Kolom form: parameter query + bagian multipart berupa teks pendek (bukan berkas).
+function pvForm(parts: PvPart[], query: Record<string, unknown>): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const [key, value] of Object.entries(query)) {
+    if (key === "body_b64" || key === "content_type") continue;
+    if (typeof value === "string" || typeof value === "number") fields[key] = String(value);
+  }
+  for (const part of parts) {
+    if (part.filename === null && part.data.length <= 4096 && part.name) fields[part.name] = new TextDecoder().decode(part.data);
+  }
+  return fields;
+}
+
+// Buffer tim = bagian yang MD5-nya sama dengan kolom md5 (kunci nama bagian tidak perlu diketahui). Cadangan: bagian berkas terbesar.
+function pvPickTeam(parts: PvPart[], md5Field: string): Uint8Array | null {
+  const want = (md5Field || "").trim().toLowerCase();
+  if (want) {
+    for (const part of parts) if (part.data.length > 0 && pvMd5(part.data) === want) return part.data;
+  }
+  let best: Uint8Array | null = null;
+  for (const part of parts) {
+    if (part.filename !== null || part.data.length > 64) {
+      if (!best || part.data.length > best.length) best = part.data;
+    }
+  }
+  return best;
+}
+
+function pvStr(value: unknown, fallback: string): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text.length > 0 ? text : fallback;
+}
+
+// get_opponent_info_2: persis kunci yang dibaca game. Game selalu menampilkan 3 lawan (info0..info2).
+function pvOpponentsJson(ov: Record<string, any>, awardTs: number): Record<string, unknown> {
+  const opps: Array<Record<string, any>> = Array.isArray(ov.opponents) ? ov.opponents.slice(0, 3) : [];
+  if (opps.length < 3) throw new Error("Daftar lawan Arena kurang dari 3 (cek tabel game_arena_bots di SQL v1.1.7).");
+  const out: Record<string, unknown> = {
+    status: 0,
+    size: opps.length,
+    myinfo: { honor: pvInt(ov.honor), rank: pvInt(ov.rank, 1), count: pvInt(ov.count), win: pvInt(ov.win) },
+    ts: pvInt(ov.ts), battle_count: pvInt(ov.battle_count), score: pvInt(ov.score), time: pvInt(ov.time),
+    daily_total_count: pvInt(ov.daily_total), daily_remain_count: pvInt(ov.daily_remain), ticket: pvInt(ov.ticket),
+    chanceToBuyTickets: 0, require_version: pvInt(ov.require_version),
+    ctime: Math.floor(Date.now() / 1000),
+    award: { ts: awardTs, rank: 0, type: 1, count: 0 },
+  };
+  opps.forEach((o, i) => {
+    out["info" + i] = { honor: pvInt(o.honor), rank: pvInt(o.rank, 1), uid: pvInt(o.uid, 1), img: pvInt(o.img, 1), name: pvStr(o.name, "Pemain") };
+  });
+  return out;
+}
+
+// start_pvp_battle: game memotong [panjang JSON][JSON][buffer tim lawan] dan membandingkan md5 buffer. Java menyusun bingkainya
+// (framed=true). status: 0 = berhasil, 1 = jatah habis (time), selain itu galat.
+function pvStartPayload(r: Record<string, any>): Record<string, unknown> {
+  const status = Math.floor(Number(r.status));
+  if (status === 0) {
+    const b64 = typeof r.team_b64 === "string" ? r.team_b64 : "";
+    const team = b64 ? pvB64Decode(b64) : new Uint8Array(0);
+    if (team.length === 0) return { json: { status: -1 }, framed: true };
+    return {
+      json: {
+        status: 0, btime: pvInt(r.battle_seconds, 10), time: 0, rank: pvInt(r.opp_rank, 1), honor: pvInt(r.opp_honor),
+        bofct: "1", bamfct: "1", bl_factor: "1", skopfct: "1", verifyid: String(r.verify_id ?? ""), md5: pvMd5(team),
+      },
+      buffer_b64: b64,
+      framed: true,
+    };
+  }
+  if (status === 1) return { json: { status: 1, time: pvInt(r.time) }, framed: true };
+  return { json: { status: -1 }, framed: true };
+}
+
+function pvTopJson(list: unknown): Record<string, unknown> {
+  const rows: Array<Record<string, any>> = Array.isArray(list) ? list.slice(0, 100) : [];
+  const out: Record<string, unknown> = { count: rows.length };
+  rows.forEach((o, i) => {
+    out["r" + i] = { uid: pvInt(o.uid, 1), honor: pvInt(o.honor), win: pvInt(o.win), img: pvInt(o.img, 1), name: pvStr(o.name, "Pemain") };
+  });
+  return out;
+}
+
+// search_user: status 0 = ditemukan, 1 = tidak ditemukan.
+function pvFindJson(r: Record<string, any>): Record<string, unknown> {
+  if (!r || r.found !== true) return { status: 1 };
+  return { status: 0, uid: pvInt(r.uid, 1), name: pvStr(r.name, "Pemain"), image: pvInt(r.img, 1) };
+}
+// <<PV-JSON-END>>
+
+async function pvCall(fn: string, args: Record<string, unknown>) {
+  const { data, error } = await service.rpc(fn, args);
+  if (error) {
+    console.error(`${fn} failed:`, error.message);
+    throw new Error("Data Arena belum tersedia di server. Jalankan SQL v1.1.7 (BAGIAN 6d) di Supabase.");
+  }
+  return (data ?? {}) as any;
+}
+
+async function arenaAction(identity: Identity, action: string, body: Record<string, unknown>) {
+  const player = await requireKnownPlayer(identity);
+  const me = player.player_uuid;
+  const b64 = typeof body.body_b64 === "string" ? body.body_b64 : "";
+  const contentType = typeof body.content_type === "string" ? body.content_type : "";
+  const raw = b64 ? pvB64Decode(b64) : new Uint8Array(0);
+  const parts = raw.length ? pvParseMultipart(contentType, raw) : [];
+  const fields = pvForm(parts, body);
+
+  if (action === "pv_up" || action === "pv_opp") {
+    // Tim pemain (bila dikirim): bagian multipart ber-MD5 sama dengan kolom md5; bila bukan multipart, seluruh badan.
+    let team: Uint8Array | null = parts.length ? pvPickTeam(parts, fields.md5 ?? "") : null;
+    if (!team && raw.length && (fields.md5 ?? "").toLowerCase() === pvMd5(raw)) team = raw;
+    // Laporan hasil duel: hanya bila game menyertakan tiket (vid) DAN hasil jelas (iw = 1 menang / 0 kalah).
+    const vid = (fields.vid ?? "").trim().toLowerCase();
+    const iw = fields.iw === undefined || fields.iw === "" ? NaN : Number(fields.iw);
+    if (/^[0-9a-f]{32}$/.test(vid) && (iw === 0 || iw === 1)) {
+      await pvCall("game_arena_finish", { p_player: me, p_verify: vid, p_won: iw === 1, p_seconds: pvInt(fields.bts) });
+    }
+    const ov = await pvCall("game_arena_overview", {
+      p_player: me, p_team_b64: team ? pvB64Encode(team) : null, p_team_md5: team ? pvMd5(team) : null,
+      p_pass_level: pvInt(fields.passLevel), p_score: 0,
+    });
+    if (action === "pv_up") return { status: 0 };
+    return pvOpponentsJson(ov, pvInt(fields.awardts));
+  }
+  if (action === "pv_start") {
+    const r = await pvCall("game_arena_start", { p_player: me, p_opp_uid: pvInt(fields.oppoUid), p_opp_honor: null });
+    return pvStartPayload(r);
+  }
+  if (action === "pv_top") return pvTopJson(await pvCall("game_arena_top", { p_limit: 20 }));
+  if (action === "pv_find") return pvFindJson(await pvCall("game_arena_find", { p_uid: pvInt(fields.uid) }));
+  if (action === "pv_rec") return { count: 0 }; // riwayat belum diisi: format kolom "br%d" belum terbukti dari bongkaran
+  throw Object.assign(new Error("Aksi Arena tidak dikenal."), { status: 404 });
+}
+
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return fail("Method not allowed", 405);
@@ -753,7 +1007,7 @@ Deno.serve(async (request: Request) => {
     // v1.0.9: cek kesehatan server tanpa sesi. Buka lewat tombol "Test" di Supabase atau curl; harus ok:true.
     if (action === "ping") {
       const checks: Record<string, string> = {};
-      for (const table of ["game_google_players", "game_google_player_credentials", "game_google_player_economy", "game_google_player_mail", "game_reward_codes", "game_reward_code_claims", "game_wb_settings", "game_wb_matches", "game_wb_scores", "game_wb_tickets", "game_error_logs"]) {
+      for (const table of ["game_google_players", "game_google_player_credentials", "game_google_player_economy", "game_google_player_mail", "game_reward_codes", "game_reward_code_claims", "game_wb_settings", "game_wb_matches", "game_wb_scores", "game_wb_tickets", "game_error_logs", "game_arena_settings", "game_arena_players", "game_arena_bots", "game_arena_battles"]) {
         const { error } = await service.from(table).select("*", { head: true, count: "exact" }).limit(1);
         checks[table] = error ? `GAGAL: ${error.message}` : "ok";
       }
@@ -764,8 +1018,11 @@ Deno.serve(async (request: Request) => {
       // v1.1.0: pastikan fungsi Bos Dunia ada (uuid nol tidak punya data, tetapi fungsi harus bisa dipanggil).
       const { error: wbError } = await service.rpc("game_wb_view", { p_player: "00000000-0000-0000-0000-000000000000" });
       checks["fungsi game_wb_view"] = wbError ? `GAGAL: ${wbError.message}` : "ok";
+      // v1.1.7: pastikan fungsi Arena ada (hanya membaca papan peringkat).
+      const { error: pvError } = await service.rpc("game_arena_top", { p_limit: 1 });
+      checks["fungsi game_arena_top"] = pvError ? `GAGAL: ${pvError.message}` : "ok";
       const allOk = Object.values(checks).every((v) => v === "ok");
-      return json({ ok: allOk, data: { version: "1.1.4-log-error", login: "nama pengguna + kata sandi", guest_code: true, bos_dunia: "wb_*", checks } }, allOk ? 200 : 500);
+      return json({ ok: allOk, data: { version: "1.1.7-arena", login: "nama pengguna + kata sandi", guest_code: true, bos_dunia: "wb_*", arena: "pv_*", checks } }, allOk ? 200 : 500);
     }
     // v1.0.9: Kode Hadiah boleh dipakai TANPA login.
     if (action === "redeem_code_guest") {
@@ -830,6 +1087,10 @@ Deno.serve(async (request: Request) => {
       // v1.1.0: Bos Dunia. Hanya mulai bertarung & kirim skor yang dianggap aktivitas; sisanya polling baca-saja.
       data = await worldBossAction(identity, action, body);
       readOnlyPoll = !(action === "wb_start" || (action === "wb_state" && Number(body.score) > 0));
+    } else if (action.startsWith("pv_")) {
+      // v1.1.7: Arena. Hanya mulai duel yang dianggap aktivitas; sisanya (daftar lawan, peringkat, dll.) baca-saja.
+      data = await arenaAction(identity, action, body);
+      readOnlyPoll = action !== "pv_start";
     } else {
       return fail("Aksi pemain tidak dikenal.", 404);
     }

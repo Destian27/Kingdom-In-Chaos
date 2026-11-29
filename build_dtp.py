@@ -132,6 +132,14 @@ def patch_world_boss():
     run([sys.executable, patcher])
 
 
+def patch_arena():
+    # v1.1.7: 7 permintaan Arena / Pertandingan Peringkat bawaan game (/ph/boss/pvp/*.php) -> server lokal 127.0.0.1:7391 -> Edge Function.
+    patcher = os.path.join(TOOLS, "patch_v1_1_7_arena.py")
+    if not os.path.isfile(patcher):
+        sys.exit("Script patch Arena tidak ditemukan: " + patcher)
+    run([sys.executable, patcher])
+
+
 def patch_batas_akun():
     # v1.1.1: Nama Pengguna maks. 25 karakter, Kata Sandi maks. 30 karakter.
     patcher = os.path.join(TOOLS, "patch_v1_1_1_batas_akun.py")
@@ -228,6 +236,7 @@ def main():
     patch_local_auth()
     patch_chat_gate()
     patch_world_boss()
+    patch_arena()
     patch_batas_akun()
     patch_sync()
     compile_native_bridge()

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.widget.Toast;
 
 import org.json.JSONException;
@@ -113,20 +114,26 @@ public final class LocalAuthServer {
 
     // ---------------------------------------------------------------- HTTP
 
+    /** v1.1.7: permintaan HTTP lengkap (Arena mengunggah tim lewat POST multipart, jadi badan harus dibaca). */
+    private static final class Request {
+        String method = "GET";
+        String target = "/";
+        String contentType = "";
+        byte[] body = new byte[0];
+    }
+
+    private static final int MAX_BODY_BYTES = 1024 * 1024;
+
     private void serve(Socket socket) {
         try {
             socket.setSoTimeout(8000);
             if (!socket.getInetAddress().isLoopbackAddress()) return;
-            String requestLine = readRequestLine(socket.getInputStream());
-            try { InputStream in0 = socket.getInputStream(); int n = in0.available(); while (n > 0) { in0.skip(n); n = in0.available(); } }
-            catch (IOException ignored) { }
+            Request request = readRequest(socket.getInputStream(), socket.getOutputStream());
             byte[] body;
-            if (requestLine == null) {
+            if (request == null) {
                 body = status(NETWORK_ERROR, null).toString().getBytes(StandardCharsets.UTF_8);
             } else {
-                String[] parts = requestLine.split(" ");
-                String target = parts.length >= 2 ? parts[1] : "/";
-                body = handleBody(target).getBytes(StandardCharsets.UTF_8);
+                body = handleBytes(request);
             }
             String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
                     + "Cache-Control: no-store\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
@@ -141,19 +148,103 @@ public final class LocalAuthServer {
         }
     }
 
-    /** Baca baris permintaan pertama lalu buang sisa header (batas 8 KB). */
-    private static String readRequestLine(InputStream in) throws IOException {
+    /** Baca baris permintaan + header (batas 16 KB), lalu badan (Content-Length atau chunked; batas 1 MB). */
+    private static Request readRequest(InputStream in, OutputStream out) throws IOException {
         ByteArrayOutputStream head = new ByteArrayOutputStream();
         int previous3 = 0, previous2 = 0, previous1 = 0, current;
-        while (head.size() < 8192 && (current = in.read()) != -1) {
+        while (head.size() < 16384 && (current = in.read()) != -1) {
             head.write(current);
             if (previous3 == '\r' && previous2 == '\n' && previous1 == '\r' && current == '\n') break;
             previous3 = previous2; previous2 = previous1; previous1 = current;
         }
         String text = new String(head.toByteArray(), StandardCharsets.ISO_8859_1);
-        int end = text.indexOf("\r\n");
-        if (end < 0) end = text.indexOf('\n');
-        return end < 0 ? null : text.substring(0, end).trim();
+        String[] lines = text.split("\r?\n");
+        if (lines.length == 0 || lines[0].trim().isEmpty()) return null;
+        String[] parts = lines[0].trim().split(" ");
+        Request request = new Request();
+        request.method = parts[0].toUpperCase(Locale.ROOT);
+        request.target = parts.length >= 2 ? parts[1] : "/";
+        int length = -1;
+        boolean chunked = false, expectContinue = false;
+        for (int i = 1; i < lines.length; i++) {
+            int colon = lines[i].indexOf(':');
+            if (colon <= 0) continue;
+            String name = lines[i].substring(0, colon).trim().toLowerCase(Locale.ROOT);
+            String value = lines[i].substring(colon + 1).trim();
+            if ("content-length".equals(name)) {
+                try { length = Integer.parseInt(value); } catch (NumberFormatException e) { length = -1; }
+            } else if ("content-type".equals(name)) {
+                request.contentType = value;
+            } else if ("transfer-encoding".equals(name) && value.toLowerCase(Locale.ROOT).contains("chunked")) {
+                chunked = true;
+            } else if ("expect".equals(name) && value.toLowerCase(Locale.ROOT).contains("100-continue")) {
+                expectContinue = true;
+            }
+        }
+        boolean hasBody = chunked || length > 0;
+        if (hasBody && length > MAX_BODY_BYTES) throw new IOException("Badan permintaan terlalu besar.");
+        if (hasBody && expectContinue) {
+            out.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+        }
+        if (chunked) request.body = readChunked(in);
+        else if (length > 0) request.body = readFully(in, length);
+        return request;
+    }
+
+    private static byte[] readFully(InputStream in, int length) throws IOException {
+        byte[] data = new byte[length];
+        int done = 0;
+        while (done < length) {
+            int n = in.read(data, done, length - done);
+            if (n < 0) throw new IOException("Badan permintaan terputus.");
+            done += n;
+        }
+        return data;
+    }
+
+    private static String readLine(InputStream in) throws IOException {
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        int c;
+        while ((c = in.read()) != -1) {
+            if (c == '\n') break;
+            if (c != '\r') line.write(c);
+            if (line.size() > 64) break;
+        }
+        return new String(line.toByteArray(), StandardCharsets.ISO_8859_1).trim();
+    }
+
+    private static byte[] readChunked(InputStream in) throws IOException {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        while (true) {
+            String sizeLine = readLine(in);
+            int semi = sizeLine.indexOf(';');
+            if (semi >= 0) sizeLine = sizeLine.substring(0, semi).trim();
+            int size;
+            try { size = Integer.parseInt(sizeLine, 16); } catch (NumberFormatException e) { throw new IOException("Potongan tidak valid."); }
+            if (size < 0 || body.size() + size > MAX_BODY_BYTES) throw new IOException("Badan permintaan terlalu besar.");
+            if (size == 0) { while (!readLine(in).isEmpty()) { /* buang trailer */ } break; }
+            body.write(readFully(in, size));
+            readLine(in); // CRLF penutup potongan
+        }
+        return body.toByteArray();
+    }
+
+    /** v1.1.7: jalur Arena (/pv...) memakai badan permintaan; selain itu sama seperti sebelumnya (hanya URL). */
+    private byte[] handleBytes(Request request) {
+        String target = request.target;
+        String path = target;
+        String query = "";
+        int mark = target.indexOf('?');
+        if (mark >= 0) { path = target.substring(0, mark); query = target.substring(mark + 1); }
+        if (path.startsWith("/pv")) {
+            try {
+                return arena(path, parseQuery(query), request);
+            } catch (RuntimeException e) {
+                return WB_ERROR_BODY.getBytes(StandardCharsets.UTF_8);
+            }
+        }
+        return handleBody(target).getBytes(StandardCharsets.UTF_8);
     }
 
     /** v1.1.0: jalur Bos Dunia (/wb...) membalas JSON game apa adanya; selain itu tetap jalur login v1.0.8. */
@@ -277,6 +368,7 @@ public final class LocalAuthServer {
         }
         // Polling (hitung mundur & data langsung) tidak boleh membanjiri layar dengan toast.
         boolean polling = "wb_time".equals(action) || "wb_realtime".equals(action);
+        if (!polling && needsLogin(failure)) GameOnlineOverlay.promptReconnect(); // v1.1.8
         String detail = httpDetail(failure);
         long now = System.currentTimeMillis();
         if (!polling && !detail.isEmpty() && now - lastWorldBossToast > WB_TOAST_GAP_MS) {
@@ -286,6 +378,12 @@ public final class LocalAuthServer {
         // v1.1.5: untuk aksi baca-saja, balas keadaan "istirahat" yang sah supaya layar Tantangan Bos tetap terbuka
         // (penyebab galat tetap tampil lewat toast di atas). Mulai bertarung & kirim skor tetap galat apa adanya.
         return readOnly ? worldBossFallback(action) : WB_ERROR_BODY;
+    }
+
+    /** v1.1.8: galat "belum masuk" (tidak ada sesi/kata sandi tersimpan, atau kata sandi tersimpan ditolak). */
+    static boolean needsLogin(IOException e) {
+        String m = e == null ? null : e.getMessage();
+        return m != null && (m.contains("Silakan masuk dengan akun") || m.startsWith("[HTTP 401]"));
     }
 
     /** Aksi yang hanya membaca keadaan boss: aman diulang dan aman dijawab dengan keadaan istirahat. */
@@ -362,6 +460,110 @@ public final class LocalAuthServer {
         }
     }
 
+    // ---------------------------------------------------------------- Arena (v1.1.7)
+
+    private static volatile long lastArenaToast = 0L;
+
+    /** Jalur -> aksi Edge Function. Nama jalur dipadatkan dengan '_' di akhir (lihat tools/patch_v1_1_7_arena.py). */
+    static String arenaAction(String path) {
+        if (path == null || !path.startsWith("/pv")) return null;
+        String name = path.substring(1);
+        int end = name.length();
+        while (end > 0 && name.charAt(end - 1) == '_') end--;
+        name = name.substring(0, end);
+        if ("pvup".equals(name)) return "pv_up";
+        if ("pvopp".equals(name) || "pvoppg".equals(name)) return "pv_opp";
+        if ("pvtop".equals(name)) return "pv_top";
+        if ("pvstart".equals(name)) return "pv_start";
+        if ("pvrec".equals(name)) return "pv_rec";
+        if ("pvfind".equals(name)) return "pv_find";
+        return null;
+    }
+
+    private byte[] arena(String path, Map<String, String> q, Request request) {
+        final byte[] error = WB_ERROR_BODY.getBytes(StandardCharsets.UTF_8);
+        String action = arenaAction(path);
+        if (action == null) return error;
+        JSONObject params = new JSONObject();
+        try {
+            for (Map.Entry<String, String> entry : q.entrySet()) params.put(entry.getKey(), entry.getValue());
+            if (request.body.length > 0) {
+                params.put("body_b64", Base64.encodeToString(request.body, Base64.NO_WRAP));
+                params.put("content_type", request.contentType);
+            }
+        } catch (JSONException e) {
+            return error;
+        }
+        IOException failure = null;
+        final long began = System.currentTimeMillis();
+        // Mulai duel memakai jatah: tidak diulang. Aksi lain boleh diulang SEKALI bila gagal cepat karena jaringan.
+        int attempts = "pv_start".equals(action) ? 1 : 2;
+        for (int attempt = 0; attempt < attempts; attempt++) {
+            if (attempt > 0 && System.currentTimeMillis() - began > 6000L) break;
+            try {
+                JSONObject result = callArena(action, params);
+                if (result == null || result.length() == 0) return error;
+                return arenaBody(result);
+            } catch (IOException e) {
+                failure = e;
+                if (httpCode(e) != 0) break;
+            } catch (JSONException e) {
+                return error;
+            }
+        }
+        if (needsLogin(failure)) GameOnlineOverlay.promptReconnect(); // v1.1.8
+        String detail = httpDetail(failure);
+        long now = System.currentTimeMillis();
+        if (!detail.isEmpty() && now - lastArenaToast > WB_TOAST_GAP_MS) {
+            lastArenaToast = now;
+            toast(detail);
+        }
+        return error;
+    }
+
+    /**
+     * Susun badan balasan. Jawaban "mulai duel" (framed=true) berbentuk: [panjang JSON desimal][JSON][buffer tim lawan];
+     * game memotongnya dengan panjang itu dan memeriksa md5 buffer. Jawaban lain adalah JSON biasa.
+     */
+    static byte[] arenaBody(JSONObject result) throws JSONException {
+        JSONObject json = result.optJSONObject("json");
+        if (json == null) return result.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] jsonBytes = json.toString().getBytes(StandardCharsets.UTF_8);
+        if (!result.optBoolean("framed", false)) return jsonBytes;
+        String b64 = result.optString("buffer_b64", "");
+        byte[] buffer = b64.isEmpty() ? new byte[0] : Base64.decode(b64, Base64.DEFAULT);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(jsonBytes.length + buffer.length + 12);
+        byte[] prefix = String.valueOf(jsonBytes.length).getBytes(StandardCharsets.US_ASCII);
+        out.write(prefix, 0, prefix.length);
+        out.write(jsonBytes, 0, jsonBytes.length);
+        out.write(buffer, 0, buffer.length);
+        return out.toByteArray();
+    }
+
+    private JSONObject callArena(final String action, final JSONObject params) throws IOException {
+        final PlayerBackend backend = new PlayerBackend(context);
+        FutureTask<JSONObject> task = new FutureTask<>(new Callable<JSONObject>() {
+            @Override public JSONObject call() throws Exception {
+                return backend.arena(action, params);
+            }
+        });
+        Thread worker = new Thread(task, "kic-local-arena");
+        worker.setDaemon(true);
+        worker.start();
+        try {
+            return task.get(BACKEND_DEADLINE_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            throw new IOException("Server terlalu lama menjawab.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Dibatalkan.");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof IOException) throw (IOException) cause;
+            throw new IOException(String.valueOf(cause), cause);
+        }
+    }
+
     // ---------------------------------------------------------------- actions
 
     /**
@@ -388,7 +590,13 @@ public final class LocalAuthServer {
             // abaikan: dianggap gagal
         }
         if (!ok) {
-            if (!backend.hasAccount()) toast("Belum tersambung. Masuk dulu lewat dialog Masuk, atau periksa internet.");
+            if (!backend.hasAccount()) {
+                // v1.1.8: tanpa kata sandi tersimpan -> minta kata sandi lewat dialog (sekali), bukan hanya toast.
+                toast("Akun belum tersambung. Masukkan kata sandi pada dialog.");
+                GameOnlineOverlay.promptReconnect();
+            } else {
+                toast("Server tidak terjangkau. Periksa internet lalu coba lagi.");
+            }
             return WB_ERROR_BODY;
         }
         GameOnlineOverlay.refreshAccountChip();
