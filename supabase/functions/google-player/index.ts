@@ -1,4 +1,5 @@
-// v1.3.0: DAFTAR & MASUK memakai EMAIL + KODE OTP (aksi otp_request, email_verify, set_nickname). Wajib jalankan SQL PATCH v1_3_0 (email-otp) dan set secret BREVO_API_KEY/RESEND_API_KEY + MAIL_FROM_EMAIL. Selebihnya sama dengan v1.2.6.
+// v1.3.1: tidak ada perubahan logika (hanya nomor versi cek kesehatan; selaras dengan game-admin v1.3.1 dan SQL GABUNGAN v1_3_1).
+// v1.3.3: DAFTAR & MASUK kembali memakai NAMA PENGGUNA + KATA SANDI (aksi register & login). Email + OTP dihapus; tidak perlu secret email. Selebihnya sama dengan v1.3.2.
 // v1.2.3: BOS DUNIA damage langsung dari karakter. Aksi baru wb_hit (APK mengirim damage tiap ~1 detik -> HP bos turun seketika; balasan memuat hit_ended/hit_match_id agar bos di game mati bila HP server 0 atau admin mengganti pertarungan). Skor (wb_state) kini hanya Poin peringkat. Wajib jalankan SQL GABUNGAN v1_2_3.
 // v1.2.2: wb_realtime kini ikut mengirim matchid (klien memakainya agar HP bos tidak pernah tampak naik). Logika lain sama dengan v1.1.9; wajib jalankan SQL GABUNGAN v1_2_2.
 // v1.1.9: Bos Dunia: HP boss regenerasi, statistik/damage per boss dari admin (Centaur, Alchemist, Beholder). Logika JSON tidak berubah; ping kini ikut memeriksa SQL v1_1_9. Wajib jalankan SQL GABUNGAN v1_1_9 lebih dulu.
@@ -591,7 +592,8 @@ async function pullRewards(identity: Identity) {
     if (mail.expires_at && Date.parse(mail.expires_at) <= Date.now()) continue;
     const reward = isObject(mail.reward_config) ? mail.reward_config : {};
     // v1.1.2: surat berisi item peralatan (gear) juga harus diklaim, bukan hanya yang bernilai angka > 0.
-    const hasGear = Array.isArray((reward as Record<string, unknown>).gear) && ((reward as Record<string, unknown>).gear as unknown[]).length > 0;
+    const hasGear = (Array.isArray((reward as Record<string, unknown>).gear) && ((reward as Record<string, unknown>).gear as unknown[]).length > 0)
+      || Number((reward as Record<string, unknown>).clear_gear) === 1; // v1.3.2: perintah hapus perlengkapan juga diklaim otomatis
     if (!hasGear && !Object.entries(reward).some(([k, v]) => k !== "gear" && Number(v) > 0)) continue; // surat tanpa hadiah: tidak perlu klaim
     // v1.2.6: surat tanpa item peralatan tetap manual (tombol Klaim) selama AUTO_CLAIM_MAIL=false.
     if (!hasGear && !AUTO_CLAIM_MAIL) continue;
@@ -1214,15 +1216,11 @@ Deno.serve(async (request: Request) => {
     actionName = action;
 
     // Aksi tanpa sesi: daftar & masuk. Hasilnya berisi token sesi untuk permintaan berikutnya.
-    if (action === "otp_request") return json({ ok: true, data: await otpRequest(body) });
-    if (action === "register") {
-      throw Object.assign(new Error("Daftar kini memakai email + kode OTP. Perbarui aplikasi DTP ke versi terbaru."), { status: 410 });
-    }
-    if (action === "login" || action === "email_verify") {
-      const done = action === "email_verify" ? await emailVerify(body) : await loginPlayer(body);
+    if (action === "register" || action === "login") {
+      const done = action === "register" ? await registerPlayer(body) : await loginPlayer(body);
       // v1.0.9: klaim kode hadiah yang dibuat saat belum masuk dipindahkan ke akun ini (tersimpan permanen).
       const attached = await attachGuestClaims(String(done.player.player_uuid), body);
-      await notifyAdminDashboard(identityFromPlayer(done.player), (done.result as { is_new?: boolean }).is_new ? "complete_profile" : "bootstrap");
+      await notifyAdminDashboard(identityFromPlayer(done.player), action === "register" ? "complete_profile" : "bootstrap");
       return json({ ok: true, data: { ...done.result, guest_claims: attached } });
     }
     // v1.0.9: cek kesehatan server tanpa sesi. Buka lewat tombol "Test" di Supabase atau curl; harus ok:true.
@@ -1232,11 +1230,6 @@ Deno.serve(async (request: Request) => {
         const { error } = await service.from(table).select("*", { head: true, count: "exact" }).limit(1);
         checks[table] = error ? `GAGAL: ${error.message}` : "ok";
       }
-      for (const table of ["game_email_otp", "game_player_device_secrets"]) { // v1.3.0
-        const { error } = await service.from(table).select("*", { head: true, count: "exact" }).limit(1);
-        checks[table] = error ? `GAGAL: ${error.message} (jalankan SQL PATCH v1_3_0)` : "ok";
-      }
-      checks["pengirim email OTP"] = (MAIL_PROVIDER && MAIL_FROM_EMAIL) ? "ok" : "GAGAL: set BREVO_API_KEY atau RESEND_API_KEY + MAIL_FROM_EMAIL";
       const { error: colError } = await service.from("game_google_player_credentials").select("failed_attempts,locked_until").limit(1);
       checks["credentials.failed_attempts/locked_until"] = colError ? `GAGAL: ${colError.message}` : "ok";
       const { error: guestColError } = await service.from("game_reward_code_claims").select("device_id,guest,attached_at").limit(1);
@@ -1256,7 +1249,7 @@ Deno.serve(async (request: Request) => {
       const { error: pvError } = await service.rpc("game_arena_top", { p_limit: 1 });
       checks["fungsi game_arena_top"] = pvError ? `GAGAL: ${pvError.message}` : "ok";
       const allOk = Object.values(checks).every((v) => v === "ok");
-      return json({ ok: allOk, data: { version: "1.3.0-email-otp+1.2.3-bos+1.1.7-arena", login: "email + kode OTP (akun lama: nama pengguna + kata sandi)", guest_code: true, bos_dunia: "wb_*", arena: "pv_*", checks } }, allOk ? 200 : 500);
+      return json({ ok: allOk, data: { version: "1.3.3-login-password+1.2.3-bos+1.1.7-arena", login: "nama pengguna + kata sandi", guest_code: true, bos_dunia: "wb_*", arena: "pv_*", checks } }, allOk ? 200 : 500);
     }
     // v1.0.9: Kode Hadiah boleh dipakai TANPA login.
     if (action === "redeem_code_guest") {
@@ -1271,8 +1264,6 @@ Deno.serve(async (request: Request) => {
 
     if (action === "bootstrap") {
       data = await bootstrap(identity);
-    } else if (action === "set_nickname") { // v1.3.0
-      data = await setNickname(identity, body);
     } else if (action === "get_state") {
       data = await requireData<any>(service.rpc("game_google_player_state", { p_google_sub: identity.sub }));
     } else if (action === "buy_meat") {

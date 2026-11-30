@@ -15,7 +15,6 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 /**
- * v1.3.0: akun baru memakai EMAIL + KODE OTP (requestEmailOtp / verifyEmailOtp); akun lama tetap Nama Pengguna + Kata Sandi.
  * v1.0.7: login pemain memakai Nama Pengguna + Kata Sandi (tanpa Google).
  * Server (Edge Function) memeriksa kata sandi (hash PBKDF2) lalu memberi token sesi bertanda tangan.
  * Token itu disimpan di perangkat dan dikirim sebagai Bearer pada setiap permintaan berikutnya.
@@ -102,55 +101,6 @@ public final class PlayerBackend {
         CredentialVault.save(context, nickname == null ? "" : nickname.trim(), password); // v1.1.6: pemulihan sesi otomatis
         CrashUploader.uploadPendingAsync(context); // v1.1.4: kirim laporan crash yang tertunda sejak sebelum login
         return result;
-    }
-
-    // ------------------------------------------------------------------ v1.3.0: email + OTP
-
-    /** Minta kode OTP 6 digit dikirim ke email. Balasan: {sent, is_new, cooldown_seconds, expires_in}. */
-    public JSONObject requestEmailOtp(String email) throws IOException {
-        JSONObject body = new JSONObject();
-        try { body.put("email", email == null ? "" : email.trim()); }
-        catch (JSONException e) { throw new IOException("Tidak dapat menyiapkan permintaan kode.", e); }
-        return playerRequest("otp_request", body, ANON_KEY);
-    }
-
-    /**
-     * Verifikasi OTP: masuk (email terdaftar) atau daftar (email baru, nickname wajib). Server memberi token sesi dan
-     * device_secret acak; secret itu (BUKAN kode OTP) disimpan terenkripsi di CredentialVault untuk masuk ulang otomatis.
-     */
-    public JSONObject verifyEmailOtp(String email, String code, String nickname) throws IOException {
-        JSONObject body = new JSONObject();
-        try {
-            body.put("email", email == null ? "" : email.trim());
-            body.put("code", code == null ? "" : code.trim());
-            if (nickname != null && !nickname.trim().isEmpty()) body.put("nickname", nickname.trim());
-            body.put("device_id", getDeviceId());
-        } catch (JSONException e) { throw new IOException("Tidak dapat menyiapkan verifikasi.", e); }
-        JSONObject result = playerRequest("email_verify", body, ANON_KEY);
-        String token = result.optString("token", "");
-        String secret = result.optString("device_secret", "");
-        if (token.isEmpty() || secret.isEmpty()) throw new IOException("Server tidak mengirim token sesi.");
-        JSONObject profile = result.optJSONObject("profile");
-        String name = profile == null ? "" : profile.optString("nickname", "");
-        if (name.isEmpty()) name = email == null ? "" : email.trim();
-        prefs.edit().putString(KEY_TOKEN, token).putString(KEY_NAME, name).commit();
-        CredentialVault.save(context, email.trim().toLowerCase(java.util.Locale.ROOT), secret);
-        CrashUploader.uploadPendingAsync(context);
-        return result;
-    }
-
-    /** True bila akun yang tersimpan adalah akun email (CredentialVault berisi email + device secret). */
-    public boolean isEmailAccount() {
-        String[] saved = CredentialVault.load(context);
-        return saved != null && saved[0].indexOf('@') > 0;
-    }
-
-    /** Sinkronkan nama panggilan dari popup game ke server (akun email). */
-    public void setNickname(String nickname) throws IOException {
-        JSONObject body = new JSONObject();
-        try { body.put("nickname", nickname == null ? "" : nickname.trim()); }
-        catch (JSONException e) { throw new IOException("Tidak dapat menyiapkan nama panggilan.", e); }
-        requestSavedAccount("set_nickname", body);
     }
 
     public JSONObject getState() throws IOException {

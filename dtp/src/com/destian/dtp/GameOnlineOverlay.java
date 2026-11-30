@@ -336,23 +336,7 @@ public final class GameOnlineOverlay {
      * Tombol Sinkronkan / Mulai Bos memanggil ini: dialog meminta kata sandi SEKALI, login ke server, lalu kata sandi
      * disimpan terenkripsi (CredentialVault) sehingga seterusnya tersambung otomatis.
      */
-    /** v1.3.0: sesi akun habis / belum masuk -> dialog Email + OTP (akun lama lewat tombol "Punya akun lama"). */
     public static void promptReconnect() {
-        showEmailLogin("Masuk lagi dengan email dan kode OTP.");
-    }
-
-    /** v1.3.0: buka dialog Masuk/Daftar dengan Email + OTP di atas game. */
-    public static void showEmailLogin(String intro) {
-        WeakReference<Activity> ref = activeActivity;
-        final Activity activity = ref == null ? null : ref.get();
-        if (activity == null) return;
-        EmailOtpDialog.show(activity, intro, new Runnable() {
-            @Override public void run() { promptReconnectLegacy(); }
-        });
-    }
-
-    /** v1.1.8 (akun lama): dialog nama pengguna + kata sandi. */
-    public static void promptReconnectLegacy() {
         WeakReference<Activity> ref = activeActivity;
         final Activity activity = ref == null ? null : ref.get();
         if (activity == null || reconnectShowing) return;
