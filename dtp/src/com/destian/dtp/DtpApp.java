@@ -74,6 +74,7 @@ public class DtpApp extends Application implements Application.ActivityLifecycle
                 // v1.2.4: tiap 1 detik (angka surat di chip + penarikan klaim).
                 rewardPullTick++;
                 NativeGameRuntimeSync.reconcileClaimedMail(active);
+                NativeGameRuntimeSync.keepBagClean(active);   // v1.3.5: buang item rusak di tas sebelum Perlengkapan dibuka
                 GameOnlineOverlay.refreshMailboxChip(active);
             }
             // v1.1.3: saldo native dibaca tiap 1 detik (murah, lokal) dan LANGSUNG dikirim begitu berubah

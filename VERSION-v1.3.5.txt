@@ -1,0 +1,1 @@
+v1.3.5 - Uji crash item (CompareGearByPart) sebelum masuk tas, pembersihan tas berkala, kode hasil tampil di layar

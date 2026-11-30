@@ -911,6 +911,36 @@ using GenerateGearFn = void* (*)(void* sret, void* self, int index, int quality,
 using AddGearToBagFn = bool (*)(void* userDataManager, const void* gearInfo);
 using GetGameDataManager = void* (*)();
 
+using CompareGearFn = bool (*)(const void*, const void*);
+
+// v1.3.5: "uji crash" persis jalur yang menabrak saat Perlengkapan dibuka (SortGearInfos -> CompareGearByPart).
+// Item yang pointer datanya kosong lolos cek getIntFromGearInfo != 0 tetapi crash di sini. Dipanggil di dalam runGuarded.
+struct GearProbe {
+    CompareGearFn byPart, full, byRequired, bySkill;
+    const void* info;
+};
+void gearProbeBody(void* arg) {
+    GearProbe* p = static_cast<GearProbe*>(arg);
+    if (p->byPart) p->byPart(p->info, p->info);
+    if (p->full) p->full(p->info, p->info);
+    if (p->byRequired) p->byRequired(p->info, p->info);
+    if (p->bySkill) p->bySkill(p->info, p->info);
+}
+bool gearLooksUsable(GearProbe* p, const void* info) {
+    p->info = info;
+    return runGuarded(gearProbeBody, p);
+}
+void loadGearProbe(void* game, GearProbe* p) {
+    p->byPart = reinterpret_cast<CompareGearFn>(symbol(game, "_Z17CompareGearByPartRK8GearInfoS1_"));
+    p->full = reinterpret_cast<CompareGearFn>(symbol(game, "_Z11CompareGearRK8GearInfoS1_"));
+    p->byRequired = reinterpret_cast<CompareGearFn>(symbol(game, "_Z26CompareGearByRequiredLevelRK8GearInfoS1_"));
+    p->bySkill = reinterpret_cast<CompareGearFn>(symbol(game, "_Z18CompareGearBySkillRK8GearInfoS1_"));
+}
+
+// v1.3.6: deklarasi maju perisai Perlengkapan (definisi ada setelah struct RawVec, di bawah).
+bool ensureGearShield(void* game);
+bool gearProbeReliable();
+
 struct AddGearJob {
     GenerateGearFn generate;
     AddGearToBagFn addToBag;
@@ -918,28 +948,40 @@ struct AddGearJob {
     void* udm;
     int index;
     int quality;
+    bool isNew;
     alignas(8) unsigned char info[96];  // GearInfo ~24 byte; sisanya cadangan agar aman
     int added;                          // 1 = masuk tas, 0 = tas penuh
     int generated;
-    int invalid;                        // v1.3.2: 1 = item kosong, tidak dimasukkan
+    int invalid;                        // 1 = item kosong, tidak dimasukkan
     int (*toInt)(void*, const void*);   // getIntFromGearInfo (opsional)
-    int (*bagCount)(void*);             // v1.3.4: getBagCount (opsional) untuk verifikasi
-    int before;                         // v1.3.4: isi tas sebelum menambah
-    int after;                          // v1.3.4: isi tas sesudah menambah
-    int verifyFailed;                   // v1.3.4: 1 = addGearInfoToBag "berhasil" tetapi isi tas tidak bertambah
+    int (*bagCount)(void*);             // getBagCount (opsional) untuk verifikasi
+    int before;                         // isi tas sebelum menambah
+    int after;                          // isi tas sesudah menambah
+    int verifyFailed;                   // 1 = addGearInfoToBag "berhasil" tetapi isi tas tidak bertambah
 };
 
-void addGearBody(void* arg) {
+void generateGearBody(void* arg) {
     AddGearJob* job = static_cast<AddGearJob*>(arg);
     memset(job->info, 0, sizeof(job->info));
-    job->before = job->bagCount ? job->bagCount(job->udm) : -1;
-    job->generate(job->info, job->gdm, job->index, job->quality, true);
+    job->generate(job->info, job->gdm, job->index, job->quality, job->isNew);
     job->generated = 1;
-    if (job->toInt && job->toInt(job->udm, job->info) == 0) { job->invalid = 1; return; }
+    if (job->toInt && job->toInt(job->udm, job->info) == 0) job->invalid = 1;
+}
+
+void addToBagBody(void* arg) {
+    AddGearJob* job = static_cast<AddGearJob*>(arg);
+    job->before = job->bagCount ? job->bagCount(job->udm) : -1;
     job->added = job->addToBag(job->udm, job->info) ? 1 : 0;
     job->after = job->bagCount ? job->bagCount(job->udm) : -1;
-    // v1.3.4: pastikan item BENAR-BENAR tersimpan: isi tas harus bertambah tepat 1.
+    // pastikan item BENAR-BENAR tersimpan: isi tas harus bertambah tepat 1.
     if (job->added && job->bagCount && job->after != job->before + 1) job->verifyFailed = 1;
+}
+
+// Hex 32 byte pertama GearInfo (untuk diagnosis di layar: pointer data kosong = 00000000).
+void hexInfo(const unsigned char* info, char* out, size_t cap) {
+    size_t n = 0;
+    for (int i = 0; i < 32 && n + 3 < cap; i++) n += snprintf(out + n, cap - n, "%02x", info[i]);
+    out[n < cap ? n : cap - 1] = 0;
 }
 }  // namespace
 
@@ -970,6 +1012,139 @@ void clearBagRemoveBody(void* arg) {
     ClearBagJob* job = static_cast<ClearBagJob*>(arg);
     if (job->remove(job->udm, job->target)) job->removed++; else job->failed++;
 }
+
+// ---------------------------------------------------------------------------------------------
+// v1.3.6: PERISAI PERLENGKAPAN  (inti perbaikan "klik Perlengkapan -> game keluar sendiri + lag")
+//
+// Bukti dari bongkaran libgame.so (armeabi-v7a), BUKAN tebakan:
+//  * CompareGearByPart(a,b) = { GameDataManager::getInstance(); data = gdm->map_gear[a.index]; ... data->part (+4) }.
+//    Bila map tidak punya GearData untuk a.index maka data == NULL dan pembacaan data+4 menabrak alamat 0x4
+//    -> persis laporan crash: UIArmoryLayer::showBagGears -> SortGearInfos -> CompareGearByPart (fault addr 0x4).
+//  * GearInfo = 24 byte (end += 0x18 di getGearInfoFromBag), vector<GearInfo> = {begin,end,cap}.
+//  * Tas maksimal 80 item (loop getGearInfoFromBag berhenti di 0x50).
+//
+// Karena penyebab item rusak itu tidak bisa dipastikan tanpa perangkat, perlindungannya dibuat di TITIK CRASH:
+//  (a) getGearInfoFromBag di-hook: setelah salinan tas dibuat, item yang gagal uji crash dibuang dari SALINAN itu
+//      (data tas asli tidak diubah oleh hook; pembersihan permanen dilakukan purgeInvalidBagGearNative).
+//  (b) SortGearInfos di-hook dengan saringan yang sama, jadi daftar apa pun yang diurutkan game aman.
+// Hook hanya dipasang bila 8 byte awal fungsi PERSIS sama dengan hasil bedah (aman untuk libgame.so lain),
+// alamatnya rata 4 byte (syarat ldr.w pc,[pc,#0]), dan uji kontrol lolos (lihat controlProbeOk).
+// ---------------------------------------------------------------------------------------------
+constexpr int kGearInfoBytes = 24;
+constexpr int kMaxFilterItems = 512;
+
+GetBagGearsFn g_bagGetterOriginal = nullptr;       // trampoline ke getGearInfoFromBag ASLI (tanpa saringan)
+using SortGearInfosFn = void (*)(RawVec*);
+SortGearInfosFn g_sortOriginal = nullptr;           // trampoline ke SortGearInfos ASLI
+GearProbe g_shieldProbe{};
+volatile int g_shieldTried = 0;                     // berapa kali uji kontrol gagal (menunggu data game siap)
+volatile int g_probeReliable = 0;                   // 1 = uji kontrol lolos: probe boleh dipercaya
+volatile int g_shieldHooked = 0;                    // bit0 = hook getGearInfoFromBag, bit1 = hook SortGearInfos
+volatile int g_shieldFilteredTotal = 0;             // total item yang disaring dari daftar sejak aplikasi dibuka
+
+// Menyaring vector<GearInfo> di tempat: item yang gagal uji crash dibuang, sisanya dipadatkan.
+int filterGearVector(RawVec* v) {
+    if (!g_probeReliable || !v || !v->begin || v->end <= v->begin) return 0;
+    long bytes = static_cast<unsigned char*>(v->end) - static_cast<unsigned char*>(v->begin);
+    if (bytes % kGearInfoBytes != 0) return 0;
+    int n = static_cast<int>(bytes / kGearInfoBytes);
+    if (n <= 0 || n > kMaxFilterItems) return 0;
+    unsigned char* base = static_cast<unsigned char*>(v->begin);
+    GearProbe probe = g_shieldProbe;
+    int kept = 0;
+    for (int i = 0; i < n; i++) {
+        unsigned char* item = base + static_cast<long>(i) * kGearInfoBytes;
+        if (gearLooksUsable(&probe, item)) {
+            if (kept != i) memmove(base + static_cast<long>(kept) * kGearInfoBytes, item, kGearInfoBytes);
+            kept++;
+        }
+    }
+    if (kept != n) {
+        v->end = base + static_cast<long>(kept) * kGearInfoBytes;
+        g_shieldFilteredTotal += (n - kept);
+    }
+    return n - kept;
+}
+
+void* dtpGetGearInfoFromBagHook(void* udm, RawVec* out) {
+    void* r = g_bagGetterOriginal ? g_bagGetterOriginal(udm, out) : nullptr;
+    filterGearVector(out);
+    return r;
+}
+
+void dtpSortGearInfosHook(RawVec* v) {
+    filterGearVector(v);
+    if (g_sortOriginal) g_sortOriginal(v);
+}
+
+// Uji kontrol: item indeks 1 (pedang pertama, pasti ada di gear.xml) kualitas 0 HARUS lolos uji.
+// Bila tidak lolos, probe/ABI tidak bisa dipercaya -> perisai & pembersihan tas TIDAK boleh bertindak
+// (mencegah probe yang salah menghapus perlengkapan pemain yang sehat).
+bool controlProbeOk(void* game, void* gdm, void* udm) {
+    AddGearJob t{};
+    t.generate = reinterpret_cast<GenerateGearFn>(symbol(game, "_ZN15GameDataManager21generatingGearByIndexEi15GearQualityTypeb"));
+    if (!t.generate) return false;
+    t.gdm = gdm; t.udm = udm; t.index = 1; t.quality = 0; t.isNew = false;
+    if (!runGuarded(generateGearBody, &t)) return false;
+    GearProbe p = g_shieldProbe;
+    return gearLooksUsable(&p, t.info);
+}
+
+bool hookMatches(void* fn, const uint16_t* expected) {
+    uintptr_t addr = reinterpret_cast<uintptr_t>(fn) & ~static_cast<uintptr_t>(1);
+    if (addr & 3U) return false;                                  // ldr.w pc,[pc,#0] butuh alamat rata 4 byte
+    return memcmp(reinterpret_cast<const void*>(addr), expected, 8) == 0;
+}
+
+bool gearProbeReliable() { return g_probeReliable != 0; }
+
+// Aman dipanggil berulang (GL thread). true = probe andal. Hook dipasang sekali.
+bool ensureGearShield(void* game) {
+    if (g_probeReliable && g_shieldHooked == 3) return true;
+    if (!game) return false;
+    if (!g_probeReliable) {
+        if (g_shieldTried >= 6) return false;                     // sudah menyerah: probe tidak andal di perangkat ini
+        GetGameDataManager getGdm = reinterpret_cast<GetGameDataManager>(symbol(game, "_ZN15GameDataManager11getInstanceEv"));
+        GetUserDataManager getUdm = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
+        if (!getGdm || !getUdm) { g_shieldTried = 6; return false; }
+        void* gdm = getGdm();
+        void* udm = getUdm();
+        if (!gdm || !udm) return false;                           // game belum siap: coba lagi nanti (tidak dihitung)
+        loadGearProbe(game, &g_shieldProbe);
+        if (!g_shieldProbe.byPart) { g_shieldTried = 6; return false; }
+        if (!controlProbeOk(game, gdm, udm)) { g_shieldTried++; return false; }
+        g_probeReliable = 1;
+    }
+    // Pasang hook (sekali). Kegagalan memasang hook TIDAK membatalkan probe: pembersihan tas tetap jalan.
+    static const uint16_t kBagGetterHead[4] = {0xb5f0, 0x465f, 0x4656, 0x464d};   // push {r4-r7,lr}; mov r7,fp; mov r6,sl; mov r5,r9
+    static const uint16_t kSortHead[4]      = {0xb570, 0x6806, 0x6845, 0x42ae};   // push {r4-r6,lr}; ldr r6,[r0]; ldr r5,[r0,#4]; cmp r6,r5
+    void* bagGetter = symbol(game, "_ZN15UserDataManager18getGearInfoFromBagERSt6vectorI8GearInfoSaIS1_EE");
+    void* sorter = symbol(game, "_Z13SortGearInfosRSt6vectorI8GearInfoSaIS0_EE");
+    if (!(g_shieldHooked & 1) && bagGetter && hookMatches(bagGetter, kBagGetterHead)) {
+        void* tramp = makeThumbTrampoline(bagGetter, 8);
+        if (tramp) {
+            g_bagGetterOriginal = reinterpret_cast<GetBagGearsFn>(tramp);
+            if (patchThumbJump(bagGetter, reinterpret_cast<void*>(&dtpGetGearInfoFromBagHook))) g_shieldHooked |= 1;
+            else g_bagGetterOriginal = nullptr;
+        }
+    }
+    if (!(g_shieldHooked & 2) && sorter && hookMatches(sorter, kSortHead)) {
+        void* tramp = makeThumbTrampoline(sorter, 8);
+        if (tramp) {
+            g_sortOriginal = reinterpret_cast<SortGearInfosFn>(tramp);
+            if (patchThumbJump(sorter, reinterpret_cast<void*>(&dtpSortGearInfosHook))) g_shieldHooked |= 2;
+            else g_sortOriginal = nullptr;
+        }
+    }
+    return true;
+}
+
+// Pembaca isi tas yang TIDAK tersaring (dipakai pembersih/penghapus agar tetap melihat item rusak).
+GetBagGearsFn rawBagGetter(void* game) {
+    if (g_bagGetterOriginal) return g_bagGetterOriginal;
+    return reinterpret_cast<GetBagGearsFn>(symbol(game, "_ZN15UserDataManager18getGearInfoFromBagERSt6vectorI8GearInfoSaIS1_EE"));
+}
+
 }  // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -979,7 +1154,8 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_clearBagGearNative(JNIEnv* env, jcl
     GetUserDataManager getUdm = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
     ClearBagJob job{};
     job.count = reinterpret_cast<GetBagCountFn>(symbol(game, "_ZN15UserDataManager11getBagCountEv"));
-    job.getBag = reinterpret_cast<GetBagGearsFn>(symbol(game, "_ZN15UserDataManager18getGearInfoFromBagERSt6vectorI8GearInfoSaIS1_EE"));
+    ensureGearShield(game);   // v1.3.6: pasang perisai lebih awal bila game sudah siap
+    job.getBag = rawBagGetter(game);   // v1.3.6: pembaca ASLI (tanpa saringan) agar semua item, termasuk yang rusak, ikut terhapus
     job.remove = reinterpret_cast<RemoveGearFn>(symbol(game, "_ZN15UserDataManager21removeGearInfoFromBagERK8GearInfo"));
     if (!getUdm || !job.count || !job.getBag || !job.remove) return result(env, "GAME_SYMBOL_MISSING|clear_bag_unavailable");
     job.udm = getUdm();
@@ -1013,7 +1189,7 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNative(
     AddGearJob job{};
     job.generate = reinterpret_cast<GenerateGearFn>(symbol(game, "_ZN15GameDataManager21generatingGearByIndexEi15GearQualityTypeb"));
     job.addToBag = reinterpret_cast<AddGearToBagFn>(symbol(game, "_ZN15UserDataManager16addGearInfoToBagERK8GearInfo"));
-    job.toInt = reinterpret_cast<int (*)(void*, const void*)>(symbol(game, "_ZN15UserDataManager17getIntFromGearInfoERK8GearInfo"));
+    job.toInt = reinterpret_cast<int (*)(void*, const void*)>(symbol(game, "_ZN15UserDataManager18getIntFromGearInfoERK8GearInfo"));
     job.bagCount = reinterpret_cast<int (*)(void*)>(symbol(game, "_ZN15UserDataManager11getBagCountEv"));
     if (!getGdm || !getUdm || !job.generate || !job.addToBag) {
         return result(env, "GAME_SYMBOL_MISSING|gear_bridge_unavailable");
@@ -1023,8 +1199,40 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNative(
     if (!job.gdm || !job.udm) return result(env, "GAME_STATE_NOT_READY|gear_managers_null");
     job.index = index;
     job.quality = quality;
-    if (!runGuarded(addGearBody, &job)) return result(env, "GEAR_GENERATE_FAULTED|invalid_index_or_not_ready");
-    if (job.invalid) return result(env, "GEAR_INVALID|generated_item_empty");
+    GearProbe probe{};
+    loadGearProbe(game, &probe);
+    ensureGearShield(game);   // v1.3.6: perisai Perlengkapan (hook saringan) dipasang sedini mungkin
+    // v1.3.6: uji kontrol probe belum selesai (data game belum termuat) -> TUNDA (Java mengulang), jangan menilai item
+    // sebagai GEAR_INVALID karena penilaian itu membuat unit hadiah dianggap selesai dan hilang. Setelah 6 kali gagal,
+    // probe dianggap tidak andal di perangkat ini: item tetap dimasukkan (hanya diperiksa indeksnya) tanpa uji crash.
+    const bool probeUnavailable = !gearProbeReliable() && g_shieldTried >= 6;
+    if (!gearProbeReliable() && !probeUnavailable) return result(env, "GAME_STATE_NOT_READY|probe_control_pending");
+
+    // v1.3.5: coba isNew=true (normal), lalu isNew=false. Item hanya dipakai bila lolos uji crash.
+    bool usable = false;
+    for (int attempt = 0; attempt < 2 && !usable; attempt++) {
+        job.isNew = (attempt == 0);
+        job.invalid = 0; job.generated = 0;
+        if (!runGuarded(generateGearBody, &job)) return result(env, "GEAR_GENERATE_FAULTED|invalid_index_or_not_ready");
+        // v1.3.6: GearInfo.index (int pertama) HARUS sama dengan indeks yang diminta; selain itu item bukan hasil yang benar.
+        { int gotIndex = -1; memcpy(&gotIndex, job.info, sizeof(gotIndex)); if (gotIndex != index) job.invalid = 1; }
+        if (job.invalid) continue;
+        usable = probeUnavailable ? true : gearLooksUsable(&probe, job.info);
+    }
+    if (!usable) {
+        // Diagnosis: kualitas mana yang menghasilkan item layak pakai + isi mentah GearInfo.
+        char hex[80]; hexInfo(job.info, hex, sizeof(hex));
+        int okMask = 0;
+        for (int q = 0; q <= 5; q++) {
+            AddGearJob t{}; t.generate = job.generate; t.toInt = job.toInt; t.gdm = job.gdm; t.udm = job.udm;
+            t.index = index; t.quality = q; t.isNew = false;
+            if (runGuarded(generateGearBody, &t) && !t.invalid && gearLooksUsable(&probe, t.info)) okMask |= (1 << q);
+        }
+        char text[200];
+        snprintf(text, sizeof(text), "GEAR_INVALID|crash_probe_failed;idx=%d;q=%d;okq=0x%x;info=%s", index, quality, okMask, hex);
+        return result(env, text);
+    }
+    if (!runGuarded(addToBagBody, &job)) return result(env, "GEAR_ADD_FAULTED|addGearInfoToBag_crashed_guarded");
     if (!job.added) return result(env, "BAG_FULL|gear_not_added");
     if (job.verifyFailed) {
         char vtext[120];
@@ -1048,6 +1256,7 @@ struct PurgeJob {
     int (*toInt)(void*, const void*);
     void* udm; RawVec vec; int bagCount; int stride;
     unsigned char* target; int intValue; int removedOk;
+    GearProbe probe;
 };
 void purgeSnapshotBody(void* arg) {
     PurgeJob* job = static_cast<PurgeJob*>(arg);
@@ -1072,31 +1281,54 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_purgeInvalidBagGearNative(JNIEnv* e
     GetUserDataManager getUdm = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
     PurgeJob job{};
     job.count = reinterpret_cast<GetBagCountFn>(symbol(game, "_ZN15UserDataManager11getBagCountEv"));
-    job.getBag = reinterpret_cast<GetBagGearsFn>(symbol(game, "_ZN15UserDataManager18getGearInfoFromBagERSt6vectorI8GearInfoSaIS1_EE"));
     job.remove = reinterpret_cast<RemoveGearFn>(symbol(game, "_ZN15UserDataManager21removeGearInfoFromBagERK8GearInfo"));
-    job.toInt = reinterpret_cast<int (*)(void*, const void*)>(symbol(game, "_ZN15UserDataManager17getIntFromGearInfoERK8GearInfo"));
-    if (!getUdm || !job.count || !job.getBag || !job.remove || !job.toInt) return result(env, "GAME_SYMBOL_MISSING|purge_bag_unavailable");
+    // v1.3.6: nama simbol sudah dibetulkan (18 huruf). Sebelumnya NULL sehingga fungsi ini TIDAK PERNAH berjalan.
+    job.toInt = reinterpret_cast<int (*)(void*, const void*)>(symbol(game, "_ZN15UserDataManager18getIntFromGearInfoERK8GearInfo"));
+    if (!getUdm || !job.count || !job.remove || !job.toInt) return result(env, "GAME_SYMBOL_MISSING|purge_bag_unavailable");
     job.udm = getUdm();
     if (!job.udm) return result(env, "GAME_STATE_NOT_READY|udm_null");
+    // Perisai + uji kontrol. Tanpa probe yang andal, TIDAK ADA item yang boleh dihapus.
+    if (!ensureGearShield(game)) return result(env, gearProbeReliable() ? "GAME_STATE_NOT_READY|shield" : "GAME_STATE_NOT_READY|probe_control_pending");
+    job.getBag = rawBagGetter(game);   // pembaca ASLI (tanpa saringan) supaya item rusak terlihat
+    if (!job.getBag) return result(env, "GAME_SYMBOL_MISSING|purge_bag_unavailable");
+    loadGearProbe(game, &job.probe);
     if (!runGuarded(purgeSnapshotBody, &job)) return result(env, "GEAR_PURGE_FAULTED|snapshot");
     if (job.bagCount <= 0 || job.vec.begin == nullptr) return result(env, "OK|scanned=0;removed=0;bag_empty");
     long bytes = static_cast<unsigned char*>(job.vec.end) - static_cast<unsigned char*>(job.vec.begin);
     if (bytes <= 0 || bytes % job.bagCount != 0) return result(env, "BAG_LAYOUT_UNKNOWN|size_mismatch");
     job.stride = static_cast<int>(bytes / job.bagCount);
-    if (job.stride < 8 || job.stride > 128) return result(env, "BAG_LAYOUT_UNKNOWN|stride");
-    int scanned = 0, removed = 0, bad = 0, failed = 0;
+    if (job.stride != kGearInfoBytes) return result(env, "BAG_LAYOUT_UNKNOWN|stride");
+    if (job.bagCount > 128) return result(env, "BAG_LAYOUT_UNKNOWN|count");
+    // Tahap 1: tandai item rusak (belum menghapus apa pun).
+    int badIdx[128]; int bad = 0, scanned = 0;
     for (int i = 0; i < job.bagCount; i++) {
         job.target = static_cast<unsigned char*>(job.vec.begin) + static_cast<long>(i) * job.stride;
         job.intValue = 1;
         scanned++;
         bool readOk = runGuarded(purgeReadIntBody, &job);
-        if (readOk && job.intValue != 0) continue;   // item normal: jangan disentuh
-        bad++;
+        if (readOk && job.intValue != 0 && gearLooksUsable(&job.probe, job.target)) continue;   // item normal: jangan disentuh
+        badIdx[bad++] = i;
+    }
+    if (bad == 0) {
+        char ok[120];
+        snprintf(ok, sizeof(ok), "OK|scanned=%d;bad=0;removed=0;failed=0;hook=%d;filtered=%d", scanned, g_shieldHooked, g_shieldFilteredTotal);
+        return result(env, ok);
+    }
+    // Katup pengaman: bila SEBAGIAN BESAR tas dianggap rusak, kemungkinan probe yang salah -> jangan hapus apa pun.
+    if (scanned >= 4 && bad * 2 > scanned) {
+        char abortText[140];
+        snprintf(abortText, sizeof(abortText), "PURGE_ABORTED|too_many_bad;scanned=%d;bad=%d;hook=%d", scanned, bad, g_shieldHooked);
+        return result(env, abortText);
+    }
+    // Tahap 2: hapus hanya item yang ditandai rusak.
+    int removed = 0, failed = 0;
+    for (int b = 0; b < bad; b++) {
+        job.target = static_cast<unsigned char*>(job.vec.begin) + static_cast<long>(badIdx[b]) * job.stride;
         job.removedOk = 0;
         if (runGuarded(purgeRemoveBody, &job) && job.removedOk) removed++; else failed++;
     }
-    char text[120];
-    snprintf(text, sizeof(text), "OK|scanned=%d;bad=%d;removed=%d;failed=%d", scanned, bad, removed, failed);
+    char text[140];
+    snprintf(text, sizeof(text), "OK|scanned=%d;bad=%d;removed=%d;failed=%d;hook=%d;filtered=%d", scanned, bad, removed, failed, g_shieldHooked, g_shieldFilteredTotal);
     return result(env, text);
 }
 
@@ -1238,7 +1470,7 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative(
     GetNoticesManagerFn getMgr = reinterpret_cast<GetNoticesManagerFn>(symbol(game, "_ZN14NoticesManager11getInstanceEv"));
     GearNoticeJob job{};
     job.generate = reinterpret_cast<GenerateGearFn>(symbol(game, "_ZN15GameDataManager21generatingGearByIndexEi15GearQualityTypeb"));
-    job.toInt = reinterpret_cast<GetIntFromGearFn>(symbol(game, "_ZN15UserDataManager17getIntFromGearInfoERK8GearInfo"));
+    job.toInt = reinterpret_cast<GetIntFromGearFn>(symbol(game, "_ZN15UserDataManager18getIntFromGearInfoERK8GearInfo"));
     job.addNotice = reinterpret_cast<AddNoticesFn>(symbol(game, "_ZN14NoticesManager10addNoticesERK11NoticesInfo"));
     if (!getGdm || !getUdm || !getMgr || !job.generate || !job.toInt || !job.addNotice) {
         return result(env, "GAME_SYMBOL_MISSING|gear_notice_bridge_unavailable");

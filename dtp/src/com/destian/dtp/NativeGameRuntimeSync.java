@@ -33,6 +33,10 @@ final class NativeGameRuntimeSync {
     private static volatile boolean mailReconcileRunning;
     private static volatile boolean googleWalletSyncRunning;
     private static volatile boolean bagPurgedThisSession;   // v1.3.4
+    // v1.3.6: bila item peralatan belum bisa masuk (tas penuh / game belum siap / tidak terverifikasi), JANGAN diulang tiap
+    // detik (reconcileClaimedMail dipanggil tiap 1 dtk). Tiap ulangan = generate + uji crash + tambah di thread GL -> lag.
+    private static volatile long gearRetryNotBeforeMs;
+    private static final long GEAR_RETRY_COOLDOWN_MS = 5000L;
     // v1.1.3: kirim ke server hanya saat saldo berubah, atau sebagai detak jantung tiap 10 detik.
     private static final long WALLET_HEARTBEAT_MS = 10000L;
     private static volatile boolean walletSentOnce;
@@ -89,6 +93,53 @@ final class NativeGameRuntimeSync {
             googleWalletSyncRunning = false;
             Log.w(TAG, "Could not queue native wallet snapshot", error);
         }
+    }
+
+    private static volatile boolean bagPurgeRunning;
+    private static volatile long bagPurgeAtMs;
+    private static final long BAG_PURGE_EVERY_MS = 8000L;
+
+    /**
+     * v1.3.5: bersihkan item rusak di tas secara BERKALA (tiap ~8 dtk) selama game di depan, tidak menunggu ada surat.
+     * Item rusak (pointer data kosong) membuat Perlengkapan crash dan game keluar sendiri saat dibuka. Aman dipanggil tiap detik.
+     */
+    static void keepBagClean(final Activity activity) {
+        if (activity == null || activity.isFinishing() || bagPurgeRunning) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - bagPurgeAtMs < BAG_PURGE_EVERY_MS) return;
+        final GLSurfaceView gl = findGameSurface(activity);
+        if (gl == null) return;
+        bagPurgeRunning = true;
+        bagPurgeAtMs = now;
+        try {
+            gl.queueEvent(new Runnable() {
+                @Override public void run() {
+                    try {
+                        String pr = NativeGameRuntimeBridge.purgeInvalidBagGear();
+                        SharedPreferences prefs = activity.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                        prefs.edit().putString("native_bag_purge_last_result", String.valueOf(pr)).apply();
+                        if (pr != null && pr.startsWith("OK|") && !pr.contains("removed=0")) {
+                            Log.w(TAG, "Item rusak dibuang dari tas: " + pr);
+                            toast(activity, "Perlengkapan dibersihkan: " + pr);
+                        } else if (pr != null && pr.startsWith("PURGE_ABORTED")) {
+                            // v1.3.6: katup pengaman native membatalkan penghapusan (terlalu banyak item dianggap rusak).
+                            Log.w(TAG, "Pembersihan tas dibatalkan: " + pr);
+                            toast(activity, "Pembersihan tas dibatalkan: " + pr);
+                        }
+                    } finally { bagPurgeRunning = false; }
+                }
+            });
+        } catch (RuntimeException error) { bagPurgeRunning = false; }
+    }
+
+    /** v1.3.5: tampilkan kode hasil di layar (untuk screenshot) saat item ditolak / tidak bisa masuk tas. */
+    private static void toast(final Activity activity, final String text) {
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                try { android.widget.Toast.makeText(activity, text, android.widget.Toast.LENGTH_LONG).show(); }
+                catch (Throwable ignored) { }
+            }
+        });
     }
 
     /** Queue a claimed mail reward locally. No currency is modified here. */
@@ -360,6 +411,12 @@ final class NativeGameRuntimeSync {
                                 Log.i(TAG, "purgeInvalidBagGear -> " + pr);
                                 if (pr != null && pr.startsWith("OK|")) bagPurgedThisSession = true;
                             }
+                            // v1.3.6: masa jeda setelah kegagalan memasukkan item (lihat gearRetryNotBeforeMs).
+                            if (result != null && result.startsWith("OK|") && record.optJSONArray("gear") != null
+                                    && record.optJSONArray("gear").length() > 0
+                                    && android.os.SystemClock.elapsedRealtime() < gearRetryNotBeforeMs) {
+                                result = "GEAR_DEFERRED|cooldown";
+                            }
                             if (result != null && result.startsWith("OK|")) {
                                 org.json.JSONArray gear = record.optJSONArray("gear");
                                 int done = record.optInt("gear_done", 0), seen = 0;
@@ -378,6 +435,7 @@ final class NativeGameRuntimeSync {
                                         if (gr != null && (gr.startsWith("GEAR_INVALID") || gr.startsWith("GEAR_GENERATE_FAULTED")
                                                 || gr.startsWith("UNSUPPORTED_RANGE"))) {
                                             Log.w(TAG, "Item peralatan dilewati (tidak valid): " + gr);
+                                            toast(activity, "Item #" + g.optInt("index") + " ditolak: " + gr);
                                             record.put("gear_done", ++done);
                                             prefs.edit().putString(key, record.toString()).commit();
                                             continue;
@@ -385,7 +443,12 @@ final class NativeGameRuntimeSync {
                                         if (gr != null && gr.startsWith("OK|")) {
                                             record.put("gear_done", ++done);
                                             prefs.edit().putString(key, record.toString()).commit();
-                                        } else { result = "GEAR_DEFERRED|" + gr; stop = true; break; }
+                                        } else {
+                                            if (gr != null && (gr.startsWith("BAG_VERIFY_FAILED") || gr.startsWith("GEAR_ADD_FAULTED")))
+                                                toast(activity, "Item #" + g.optInt("index") + " belum masuk tas: " + gr);
+                                            gearRetryNotBeforeMs = android.os.SystemClock.elapsedRealtime() + GEAR_RETRY_COOLDOWN_MS;   // v1.3.6
+                                            result = "GEAR_DEFERRED|" + gr; stop = true; break;
+                                        }
                                     }
                                 }
                             }

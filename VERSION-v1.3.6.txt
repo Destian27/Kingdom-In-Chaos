@@ -1,0 +1,1 @@
+v1.3.6 - Perisai Perlengkapan: perbaikan simbol getIntFromGearInfo (18 huruf), saringan item rusak di getGearInfoFromBag + SortGearInfos, pembersih tas dengan uji kontrol & katup pengaman, jeda percobaan ulang item
