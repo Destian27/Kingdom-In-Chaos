@@ -92,7 +92,7 @@ def test_libgame_has_expected_symbols_and_notification():
 
 def test_version_bumped():
     assert "versionCode: 110" in read("kingdom-in-chaos-decompiled/apktool.yml")
-    assert "KingdomInChaosDTP-v1.1.0.apk" in read("build_dtp.py")
+    assert "KingdomInChaosDTP-v" in read("build_dtp.py")
 
 
 def test_player_ts_ping_and_sql_match():

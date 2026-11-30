@@ -51,16 +51,31 @@ jobs:
           python3 -m pip install --quiet pillow
           python3 build_dtp.py
 
+      - name: Cari file APK hasil build
+        id: apk
+        run: |
+          APK="$(ls -1 KingdomInChaosDTP-v*.apk 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APK" ]; then
+            echo "::error::File APK tidak ditemukan setelah build_dtp.py selesai"
+            ls -la
+            exit 1
+          fi
+          echo "file=$APK" >> "$GITHUB_OUTPUT"
+          echo "APK ditemukan: $APK"
+
       - name: Tampilkan tanda tangan APK (untuk cek konflik instal)
+        env:
+          APK_FILE: ${{ steps.apk.outputs.file }}
         run: |
           BT="$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)"
           {
             echo '### Tanda tangan APK'
-            "$BT/apksigner" verify --print-certs KingdomInChaosDTP-v1.1.0.apk | grep -E "SHA-256|Verifies" || true
+            "$BT/apksigner" verify --print-certs "$APK_FILE" | grep -E "SHA-256|Verifies" || true
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          "$BT/aapt2" dump badging KingdomInChaosDTP-v1.1.0.apk | grep -E "^package|sdkVersion|native-code" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$BT/aapt2" dump badging "$APK_FILE" | grep -E "^package|sdkVersion|native-code" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: KingdomInChaosDTP-v1.1.0.apk
-          path: KingdomInChaosDTP-v1.1.0.apk
+          name: ${{ steps.apk.outputs.file }}
+          path: ${{ steps.apk.outputs.file }}
+          if-no-files-found: error

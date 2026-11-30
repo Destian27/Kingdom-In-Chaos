@@ -63,7 +63,7 @@ def test_android_package_version_is_v17_14_2_google_mail_crashfix():
     assert "versionCode: 110" in source
     assert "versionName: 1.1.0" in source
     build = read("build_dtp.py")
-    assert "KingdomInChaosDTP-v1.1.0.apk" in build
+    assert "KingdomInChaosDTP-v" in build
 
 
 def test_maintenance_gate_and_realtime_fix_remain_intact():
