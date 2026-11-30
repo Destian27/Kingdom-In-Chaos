@@ -138,6 +138,16 @@ public final class NativeGameRuntimeBridge {
         }
     }
 
+    /** v1.3.4: buang item KOSONG/rusak dari tas (penyebab crash Perlengkapan). Thread GL. "OK|scanned=N;removed=M;...". */
+    public static String purgeInvalidBagGear() {
+        if (!ensureLoaded()) return "BRIDGE_NOT_LOADED|" + loadFailure;
+        try {
+            return purgeInvalidBagGearNative();
+        } catch (Throwable error) {
+            return "BRIDGE_CALL_FAILED|" + error.getClass().getSimpleName() + ": " + String.valueOf(error.getMessage());
+        }
+    }
+
     /** v1.2.6: item peralatan sebagai hadiah di panel Pesan bawaan game (pemain menekan Klaim di game). Thread GL. */
     public static String addGearNotice(int index, int quality) {
         if (!ensureLoaded()) return "BRIDGE_NOT_LOADED|" + loadFailure;
@@ -242,6 +252,7 @@ public final class NativeGameRuntimeBridge {
     private static native String getWalletNative();
     private static native String addGearNative(int index, int quality);
     private static native String clearBagGearNative();
+    private static native String purgeInvalidBagGearNative();
     private static native String addNoticeNative(String spec);
     private static native String addGearNoticeNative(int index, int quality);
     private static native String applyWalletTargetsNative(int coins, int crystals, int goblinCoins, int life, int eventEyes);

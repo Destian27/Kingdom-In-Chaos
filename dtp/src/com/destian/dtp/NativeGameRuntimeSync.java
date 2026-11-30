@@ -32,6 +32,7 @@ final class NativeGameRuntimeSync {
     private static final String MAIL_APPLIED_PREFIX = "mail_reward_applied_";
     private static volatile boolean mailReconcileRunning;
     private static volatile boolean googleWalletSyncRunning;
+    private static volatile boolean bagPurgedThisSession;   // v1.3.4
     // v1.1.3: kirim ke server hanya saat saldo berubah, atau sebagai detak jantung tiap 10 detik.
     private static final long WALLET_HEARTBEAT_MS = 10000L;
     private static volatile boolean walletSentOnce;
@@ -351,6 +352,14 @@ final class NativeGameRuntimeSync {
                                     prefs.edit().putString(key, record.toString()).commit();
                                 } else { result = "GEAR_DEFERRED|" + cr; }
                             }
+                            // v1.3.4: bersihkan item KOSONG di tas (sisa kiriman lama) sekali per sesi, sebelum item baru masuk.
+                            if (result != null && result.startsWith("OK|") && !bagPurgedThisSession
+                                    && record.optJSONArray("gear") != null && record.optJSONArray("gear").length() > 0) {
+                                String pr = NativeGameRuntimeBridge.purgeInvalidBagGear();
+                                prefs.edit().putString("native_bag_purge_last_result", pr).apply();
+                                Log.i(TAG, "purgeInvalidBagGear -> " + pr);
+                                if (pr != null && pr.startsWith("OK|")) bagPurgedThisSession = true;
+                            }
                             if (result != null && result.startsWith("OK|")) {
                                 org.json.JSONArray gear = record.optJSONArray("gear");
                                 int done = record.optInt("gear_done", 0), seen = 0;
@@ -359,21 +368,15 @@ final class NativeGameRuntimeSync {
                                     JSONObject g = gear.getJSONObject(gi);
                                     for (int u = 0; u < g.optInt("count", 0); u++) {
                                         if (seen++ < done) continue;
-                                        // v1.2.6: item masuk sebagai hadiah di panel "Pesan" bawaan game (tombol Klaim milik game).
-                                        // BUG lama: item dimasukkan diam-diam ke tas / menunggu tombol di kotak Surat buatan, sehingga
-                                        // panel Pesan kosong. Bila jembatan Pesan tidak tersedia di build libgame ini, jatuh ke jalur
-                                        // lama (langsung ke tas) agar item tetap sampai ke pemain. Jurnal gear_done tetap per unit.
-                                        String gr = NativeGameRuntimeBridge.addGearNotice(g.optInt("index"), g.optInt("quality"));
-                                        // v1.3.2: jalur langsung ke tas HANYA bila jembatan Pesan tidak ada. Setelah NOTICE_FAULTED /
-                                        // GEAR_INVALID item tidak boleh dipaksa ke tas (item kosong = crash saat buka Perlengkapan).
-                                        if (gr != null && gr.startsWith("GAME_SYMBOL_MISSING")) {
-                                            Log.w(TAG, "Jembatan Pesan gagal (" + gr + "), memakai jalur langsung ke tas");
-                                            gr = NativeGameRuntimeBridge.addGear(g.optInt("index"), g.optInt("quality"));
-                                        }
+                                        // v1.3.4: item dari server LANGSUNG masuk ke tas Perlengkapan (tanpa panel Pesan / tombol Klaim).
+                                        // addGear = generatingGearByIndex + addGearInfoToBag, lalu native memverifikasi isi tas bertambah 1.
+                                        // Jurnal gear_done tetap per unit, jadi retry tidak menggandakan item yang sudah masuk.
+                                        String gr = NativeGameRuntimeBridge.addGear(g.optInt("index"), g.optInt("quality"));
                                         prefs.edit().putString("native_mail_last_result", gr).apply();
+                                        // GEAR_INVALID / GEAR_GENERATE_FAULTED / UNSUPPORTED_RANGE: tidak bisa diperbaiki dengan mengulang;
+                                        // lewati unit ini agar tidak berputar tiap detik (item kosong tidak pernah dimasukkan ke tas).
                                         if (gr != null && (gr.startsWith("GEAR_INVALID") || gr.startsWith("GEAR_GENERATE_FAULTED")
-                                                || gr.startsWith("NOTICE_FAULTED") || gr.startsWith("UNSUPPORTED_RANGE"))) {
-                                            // v1.3.2: tidak bisa diperbaiki dengan mengulang; lewati unit ini agar tidak berputar tiap detik.
+                                                || gr.startsWith("UNSUPPORTED_RANGE"))) {
                                             Log.w(TAG, "Item peralatan dilewati (tidak valid): " + gr);
                                             record.put("gear_done", ++done);
                                             prefs.edit().putString(key, record.toString()).commit();

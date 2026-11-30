@@ -923,15 +923,23 @@ struct AddGearJob {
     int generated;
     int invalid;                        // v1.3.2: 1 = item kosong, tidak dimasukkan
     int (*toInt)(void*, const void*);   // getIntFromGearInfo (opsional)
+    int (*bagCount)(void*);             // v1.3.4: getBagCount (opsional) untuk verifikasi
+    int before;                         // v1.3.4: isi tas sebelum menambah
+    int after;                          // v1.3.4: isi tas sesudah menambah
+    int verifyFailed;                   // v1.3.4: 1 = addGearInfoToBag "berhasil" tetapi isi tas tidak bertambah
 };
 
 void addGearBody(void* arg) {
     AddGearJob* job = static_cast<AddGearJob*>(arg);
     memset(job->info, 0, sizeof(job->info));
+    job->before = job->bagCount ? job->bagCount(job->udm) : -1;
     job->generate(job->info, job->gdm, job->index, job->quality, true);
     job->generated = 1;
     if (job->toInt && job->toInt(job->udm, job->info) == 0) { job->invalid = 1; return; }
     job->added = job->addToBag(job->udm, job->info) ? 1 : 0;
+    job->after = job->bagCount ? job->bagCount(job->udm) : -1;
+    // v1.3.4: pastikan item BENAR-BENAR tersimpan: isi tas harus bertambah tepat 1.
+    if (job->added && job->bagCount && job->after != job->before + 1) job->verifyFailed = 1;
 }
 }  // namespace
 
@@ -1006,6 +1014,7 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNative(
     job.generate = reinterpret_cast<GenerateGearFn>(symbol(game, "_ZN15GameDataManager21generatingGearByIndexEi15GearQualityTypeb"));
     job.addToBag = reinterpret_cast<AddGearToBagFn>(symbol(game, "_ZN15UserDataManager16addGearInfoToBagERK8GearInfo"));
     job.toInt = reinterpret_cast<int (*)(void*, const void*)>(symbol(game, "_ZN15UserDataManager17getIntFromGearInfoERK8GearInfo"));
+    job.bagCount = reinterpret_cast<int (*)(void*)>(symbol(game, "_ZN15UserDataManager11getBagCountEv"));
     if (!getGdm || !getUdm || !job.generate || !job.addToBag) {
         return result(env, "GAME_SYMBOL_MISSING|gear_bridge_unavailable");
     }
@@ -1017,8 +1026,77 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNative(
     if (!runGuarded(addGearBody, &job)) return result(env, "GEAR_GENERATE_FAULTED|invalid_index_or_not_ready");
     if (job.invalid) return result(env, "GEAR_INVALID|generated_item_empty");
     if (!job.added) return result(env, "BAG_FULL|gear_not_added");
-    char text[96];
-    snprintf(text, sizeof(text), "OK|gear=%d;q=%d", index, quality);
+    if (job.verifyFailed) {
+        char vtext[120];
+        snprintf(vtext, sizeof(vtext), "BAG_VERIFY_FAILED|before=%d;after=%d", job.before, job.after);
+        return result(env, vtext);
+    }
+    char text[120];
+    snprintf(text, sizeof(text), "OK|gear=%d;q=%d;bag=%d>%d", index, quality, job.before, job.after);
+    return result(env, text);
+}
+
+// ---------------------------------------------------------------------------------------------
+// v1.3.4: bersihkan item KOSONG/rusak dari tas. Item kosong (getIntFromGearInfo == 0, atau pembacaannya crash)
+// membuat UIArmoryLayer::showBagGears -> SortGearInfos -> CompareGearByPart menabrak null pointer saat
+// Perlengkapan dibuka. Hanya item yang terbukti kosong yang dihapus; item normal tidak disentuh.
+// BELUM DIUJI di perangkat (tanda tangan fungsi diambil dari nama simbol, sama seperti clearBagGear).
+// ---------------------------------------------------------------------------------------------
+namespace {
+struct PurgeJob {
+    GetBagCountFn count; GetBagGearsFn getBag; RemoveGearFn remove;
+    int (*toInt)(void*, const void*);
+    void* udm; RawVec vec; int bagCount; int stride;
+    unsigned char* target; int intValue; int removedOk;
+};
+void purgeSnapshotBody(void* arg) {
+    PurgeJob* job = static_cast<PurgeJob*>(arg);
+    job->bagCount = job->count(job->udm);
+    memset(&job->vec, 0, sizeof(job->vec));
+    job->getBag(job->udm, &job->vec);
+}
+void purgeReadIntBody(void* arg) {
+    PurgeJob* job = static_cast<PurgeJob*>(arg);
+    job->intValue = job->toInt(job->udm, job->target);
+}
+void purgeRemoveBody(void* arg) {
+    PurgeJob* job = static_cast<PurgeJob*>(arg);
+    job->removedOk = job->remove(job->udm, job->target) ? 1 : 0;
+}
+}  // namespace
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_purgeInvalidBagGearNative(JNIEnv* env, jclass) {
+    void* game = loadGameLibrary();
+    if (!game) return result(env, "GAME_LIBRARY_NOT_LOADED");
+    GetUserDataManager getUdm = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
+    PurgeJob job{};
+    job.count = reinterpret_cast<GetBagCountFn>(symbol(game, "_ZN15UserDataManager11getBagCountEv"));
+    job.getBag = reinterpret_cast<GetBagGearsFn>(symbol(game, "_ZN15UserDataManager18getGearInfoFromBagERSt6vectorI8GearInfoSaIS1_EE"));
+    job.remove = reinterpret_cast<RemoveGearFn>(symbol(game, "_ZN15UserDataManager21removeGearInfoFromBagERK8GearInfo"));
+    job.toInt = reinterpret_cast<int (*)(void*, const void*)>(symbol(game, "_ZN15UserDataManager17getIntFromGearInfoERK8GearInfo"));
+    if (!getUdm || !job.count || !job.getBag || !job.remove || !job.toInt) return result(env, "GAME_SYMBOL_MISSING|purge_bag_unavailable");
+    job.udm = getUdm();
+    if (!job.udm) return result(env, "GAME_STATE_NOT_READY|udm_null");
+    if (!runGuarded(purgeSnapshotBody, &job)) return result(env, "GEAR_PURGE_FAULTED|snapshot");
+    if (job.bagCount <= 0 || job.vec.begin == nullptr) return result(env, "OK|scanned=0;removed=0;bag_empty");
+    long bytes = static_cast<unsigned char*>(job.vec.end) - static_cast<unsigned char*>(job.vec.begin);
+    if (bytes <= 0 || bytes % job.bagCount != 0) return result(env, "BAG_LAYOUT_UNKNOWN|size_mismatch");
+    job.stride = static_cast<int>(bytes / job.bagCount);
+    if (job.stride < 8 || job.stride > 128) return result(env, "BAG_LAYOUT_UNKNOWN|stride");
+    int scanned = 0, removed = 0, bad = 0, failed = 0;
+    for (int i = 0; i < job.bagCount; i++) {
+        job.target = static_cast<unsigned char*>(job.vec.begin) + static_cast<long>(i) * job.stride;
+        job.intValue = 1;
+        scanned++;
+        bool readOk = runGuarded(purgeReadIntBody, &job);
+        if (readOk && job.intValue != 0) continue;   // item normal: jangan disentuh
+        bad++;
+        job.removedOk = 0;
+        if (runGuarded(purgeRemoveBody, &job) && job.removedOk) removed++; else failed++;
+    }
+    char text[120];
+    snprintf(text, sizeof(text), "OK|scanned=%d;bad=%d;removed=%d;failed=%d", scanned, bad, removed, failed);
     return result(env, text);
 }
 

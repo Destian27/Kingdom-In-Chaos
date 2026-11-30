@@ -1,0 +1,1 @@
+v1.3.4 - Item server langsung ke tas Perlengkapan, tombol Surat dihapus, verifikasi + bersihkan item kosong

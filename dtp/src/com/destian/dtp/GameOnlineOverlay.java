@@ -265,39 +265,14 @@ public final class GameOnlineOverlay {
         } catch (Throwable ignored) { }
     }
 
-    /** v1.2.4: tombol Surat (hanya saat sudah masuk) di sebelah chip Akun; membuka kotak Pesan dengan tombol Klaim. */
+    /**
+     * v1.3.4: tombol "Surat" buatan di layar judul/lobi DIHAPUS (permintaan pemain). Surat/hadiah admin tetap masuk
+     * otomatis ke Perlengkapan lewat NativeGameRuntimeSync. Fungsi ini hanya membuang chip lama bila masih ada.
+     */
     private static void addMailboxChip(final Activity activity, FrameLayout root) {
         try {
             View existing = root.findViewWithTag(TAG_MAILBOX_CHIP);
-            if (!AccountSession.hasAnyAccount(activity)) {
-                if (existing != null) root.removeView(existing);
-                return;
-            }
-            if (existing instanceof Button) { existing.bringToFront(); MailBoxDialog.refreshBadge(activity, (Button) existing); return; }
-            Button chip = new Button(activity);
-            chip.setTag(TAG_MAILBOX_CHIP);
-            chip.setText("Surat");
-            chip.setTextSize(11f);
-            chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            chip.setAllCaps(false);
-            chip.setTextColor(Color.WHITE);
-            chip.setPadding(dp(activity, 10), 0, dp(activity, 10), 0);
-            chip.setBackground(buttonBackground());
-            chip.setAlpha(0.92f);
-            chip.setContentDescription("Buka kotak surat");
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View view) { MailBoxDialog.open(activity); }
-            });
-            chip.setOnLongClickListener(new View.OnLongClickListener() {
-                @Override public boolean onLongClick(View view) { MailBoxDialog.openNoticeTest(activity); return true; }
-            });
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, dp(activity, 30), Gravity.TOP | Gravity.LEFT);
-            params.topMargin = dp(activity, 146);
-            params.leftMargin = dp(activity, 112);
-            root.addView(chip, params);
-            chip.bringToFront();
-            MailBoxDialog.refreshBadge(activity, chip);
+            if (existing != null) root.removeView(existing);
         } catch (Throwable ignored) { }
     }
 
