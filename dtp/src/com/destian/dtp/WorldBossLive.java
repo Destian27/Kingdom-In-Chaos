@@ -83,14 +83,14 @@ final class WorldBossLive {
         synchronized (TICK) {
             try {
                 pending += NativeGameRuntimeBridge.wbTakeDamage();
-                if (pending > 0L) {
-                    try {
-                        send(pending);
-                        pending = 0L;
-                    } catch (IOException first) {
-                        try { Thread.sleep(400L); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                        try { send(pending); pending = 0L; } catch (IOException second) { Log.w(TAG, "Sisa damage gagal dikirim: " + second.getMessage()); }
-                    }
+                // v1.4.0: kiriman AKHIR selalu dikirim (walau damage 0): server menutup tiket, memulai jeda serang ulang
+                // dan mengembalikan sisa HP bos (final_pct: mis. 67 bila semua karakter mati saat bos 67%, 0 bila bos mati).
+                try {
+                    send(pending, true);
+                    pending = 0L;
+                } catch (IOException first) {
+                    try { Thread.sleep(400L); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                    try { send(pending, true); pending = 0L; } catch (IOException second) { Log.w(TAG, "Kiriman akhir gagal dikirim: " + second.getMessage()); }
                 }
             } finally {
                 Log.i(TAG, "Selesai. " + NativeGameRuntimeBridge.wbStatus());
@@ -122,7 +122,7 @@ final class WorldBossLive {
                     // Tanpa damage baru: tetap tanya server tiap 2 detik (bos bisa sudah dikalahkan pemain lain / admin).
                     if (pending <= 0L && ++idleTicks < 2) continue;
                     idleTicks = 0;
-                    send(pending);
+                    send(pending, false);
                     pending = 0L;
                     failures = 0;
                 } catch (IOException e) {
@@ -140,19 +140,21 @@ final class WorldBossLive {
     }
 
     /** Mengirim damage ke server (0 = hanya membaca keadaan) dan menerapkan jawabannya ke game. */
-    private static void send(long damage) throws IOException {
+    private static void send(long damage, boolean last) throws IOException {
         DtpApp app = DtpApp.getInstance();
         if (app == null) throw new IOException("Aplikasi belum siap.");
         JSONObject params = new JSONObject();
         try {
             params.put("uvryid", ticket);
             params.put("damage", Math.max(0L, damage));
+            if (last) params.put("final", true);
         } catch (JSONException e) {
             throw new IOException("Tidak dapat menyiapkan wb_hit.", e);
         }
         JSONObject reply = new PlayerBackend(app).worldBoss("wb_hit", params);
         if (reply == null) throw new IOException("Balasan kosong.");
         if (damage > 0L) sentAny = true;
+        if (last) Log.i(TAG, "Akhir pertarungan: sisa HP bos " + reply.optDouble("final_pct", -1.0) + "%");
         long cur = reply.optLong("cur_hp", -1L);
         boolean ended = reply.optBoolean("hit_ended", false);
         long ticketMatch = reply.optLong("hit_match_id", -1L);

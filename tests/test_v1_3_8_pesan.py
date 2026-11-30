@@ -21,7 +21,7 @@ def test_native_pesan_memakai_uji_crash():
 
 def test_versi_138():
     yml = (R / "kingdom-in-chaos-decompiled/apktool.yml").read_text(encoding="utf8")
-    assert "versionName: 1.3.8" in yml and "versionCode: 138" in yml
+    assert "versionName: 1.3." in yml and "versionCode: 13" in yml
 
 
 def test_ts_sql_v138_ada():

@@ -37,6 +37,10 @@ final class NativeGameRuntimeSync {
     // detik (reconcileClaimedMail dipanggil tiap 1 dtk). Tiap ulangan = generate + uji crash + tambah di thread GL -> lag.
     private static volatile long gearRetryNotBeforeMs;
     private static final long GEAR_RETRY_COOLDOWN_MS = 5000L;
+    // v1.3.9: laporan pengiriman ke server dibatasi (maks. 1 percobaan / 15 dtk / surat) agar tidak membanjiri saat server belum diperbarui.
+    private static final java.util.Map<String, Long> reportAttemptMs = new java.util.HashMap<String, Long>();
+    private static volatile String lastToastKey = "";
+    private static volatile long lastToastMs;
     // v1.1.3: kirim ke server hanya saat saldo berubah, atau sebagai detak jantung tiap 10 detik.
     private static final long WALLET_HEARTBEAT_MS = 10000L;
     private static volatile boolean walletSentOnce;
@@ -140,6 +144,62 @@ final class NativeGameRuntimeSync {
                 catch (Throwable ignored) { }
             }
         });
+    }
+
+    /** v1.3.9: toast yang tidak berulang untuk kode yang sama dalam 20 detik (supaya bisa difoto, tidak menutupi layar). */
+    private static void toastOnce(final Activity activity, String key, String text) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (key.equals(lastToastKey) && now - lastToastMs < 20000L) return;
+        lastToastKey = key;
+        lastToastMs = now;
+        toast(activity, text);
+    }
+
+    private static String apkVersion(Context context) {
+        try {
+            return String.valueOf(context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName);
+        } catch (Throwable ignored) { return "?"; }
+    }
+
+    /**
+     * v1.3.9: laporkan nasib item surat ke server supaya admin bisa MEMASTIKAN (Riwayat Surat).
+     * status: delivered (semua item sudah di panel Pesan) | item_rejected | deferred. Hanya dikirim saat keadaan berubah;
+     * bila gagal terkirim, dicoba lagi pada siklus berikutnya (jeda 15 dtk).
+     */
+    private static void reportDelivery(final Context app, final String mailId, final String status,
+                                       final String code, final int done, final int total) {
+        if (app == null || mailId == null || mailId.isEmpty() || total <= 0) return;
+        final String id = mailId.toLowerCase(java.util.Locale.US);
+        final SharedPreferences prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        final String stateKey = "mail_delivery_state_" + id;
+        final String safeCode = code == null ? "" : code;
+        final String state = status + "|" + safeCode + "|" + done + "/" + total;
+        if (state.equals(prefs.getString(stateKey, ""))) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        synchronized (reportAttemptMs) {
+            Long last = reportAttemptMs.get(id);
+            if (last != null && now - last < 15000L) return;
+            reportAttemptMs.put(id, now);
+        }
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("mail_id", id);
+                    body.put("status", status);
+                    body.put("code", safeCode);
+                    body.put("done", done);
+                    body.put("total", total);
+                    body.put("apk", apkVersion(app));
+                    new PlayerBackend(app).reportMailDelivery(body);
+                    prefs.edit().putString(stateKey, state).apply();
+                } catch (Exception error) {
+                    Log.w(TAG, "Laporan pengiriman surat tertunda: " + error.getMessage());
+                }
+            }
+        }, "KIC-Mail-Report");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Queue a claimed mail reward locally. No currency is modified here. */
@@ -421,6 +481,10 @@ final class NativeGameRuntimeSync {
                                 org.json.JSONArray gear = record.optJSONArray("gear");
                                 int done = record.optInt("gear_done", 0), seen = 0;
                                 boolean stop = false;
+                                int totalUnits = 0;   // v1.3.9: untuk laporan "n/N item masuk Pesan"
+                                for (int ti = 0; gear != null && ti < gear.length(); ti++) totalUnits += gear.getJSONObject(ti).optInt("count", 0);
+                                final Context reportCtx = activity.getApplicationContext();
+                                final String reportMailId = record.optString("mail_id", "");
                                 for (int gi = 0; gear != null && gi < gear.length() && !stop; gi++) {
                                     JSONObject g = gear.getJSONObject(gi);
                                     for (int u = 0; u < g.optInt("count", 0); u++) {
@@ -436,6 +500,7 @@ final class NativeGameRuntimeSync {
                                                 || gr.startsWith("UNSUPPORTED_RANGE"))) {
                                             Log.w(TAG, "Item peralatan dilewati (tidak valid): " + gr);
                                             toast(activity, "Item #" + g.optInt("index") + " ditolak: " + gr);
+                                            reportDelivery(reportCtx, reportMailId, "item_rejected", "#" + g.optInt("index") + " " + gr, done, totalUnits);
                                             record.put("gear_done", ++done);
                                             prefs.edit().putString(key, record.toString()).commit();
                                             continue;
@@ -444,8 +509,9 @@ final class NativeGameRuntimeSync {
                                             record.put("gear_done", ++done);
                                             prefs.edit().putString(key, record.toString()).commit();
                                         } else {
-                                            if (gr != null && (gr.startsWith("NOTICE_FAULTED") || gr.startsWith("GAME_SYMBOL_MISSING") || gr.startsWith("BRIDGE_")))
-                                                toast(activity, "Item #" + g.optInt("index") + " belum masuk Pesan: " + gr);
+                                            // v1.3.9: SEMUA alasan tertunda kini terlihat (dulu GAME_STATE_NOT_READY dst. diam sehingga Pesan tampak kosong tanpa sebab).
+                                            toastOnce(activity, String.valueOf(gr), "Item #" + g.optInt("index") + " belum masuk Pesan: " + gr);
+                                            reportDelivery(reportCtx, reportMailId, "deferred", "#" + g.optInt("index") + " " + gr, done, totalUnits);
                                             gearRetryNotBeforeMs = android.os.SystemClock.elapsedRealtime() + GEAR_RETRY_COOLDOWN_MS;   // v1.3.6
                                             result = "GEAR_DEFERRED|" + gr; stop = true; break;
                                         }
@@ -455,6 +521,16 @@ final class NativeGameRuntimeSync {
                             prefs.edit().putString("native_mail_last_result", result).apply();
                             if (result != null && result.startsWith("OK|")) {
                                 String id = record.optString("mail_id", "").toLowerCase(java.util.Locale.US);
+                                // v1.3.9: semua item surat ini sudah ditulis ke panel Pesan -> beri tahu pemain & server.
+                                try {
+                                    int unitsTotal = 0;
+                                    org.json.JSONArray gDone = record.optJSONArray("gear");
+                                    for (int ti = 0; gDone != null && ti < gDone.length(); ti++) unitsTotal += gDone.getJSONObject(ti).optInt("count", 0);
+                                    if (unitsTotal > 0) {
+                                        reportDelivery(activity.getApplicationContext(), id, "delivered", prefs.getString("native_mail_last_result", ""), unitsTotal, unitsTotal);
+                                        toastOnce(activity, "delivered:" + id, "Hadiah item masuk Pesan. Tutup lalu buka lagi panel Pesan untuk Klaim.");
+                                    }
+                                } catch (Exception ignored) { }
                                 prefs.edit().remove(key)
                                         .putString(MAIL_APPLIED_PREFIX + id, String.valueOf(System.currentTimeMillis()))
                                         .putLong("native_mail_applied_ms", System.currentTimeMillis()).commit();

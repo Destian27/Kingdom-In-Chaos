@@ -1,0 +1,1 @@
+v1.4.0 - Bos Dunia live: kiriman akhir (final) ke server saat pertarungan selesai (WorldBossLive.java), sisa HP bos final_pct, jeda serang ulang; SQL, function game-admin/player, admin v1.4.0

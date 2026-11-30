@@ -468,6 +468,14 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
       <label for="wbRespawn">Jeda sebelum bos berikutnya (detik)</label>
       <input id="wbRespawn" type="number" min="0" max="3600" step="1" inputmode="numeric" value="120">
 
+      <label for="wbCooldown">Jeda serang ulang pemain (detik)</label>
+      <input id="wbCooldown" type="number" min="0" max="3600" step="1" inputmode="numeric" value="60">
+      <p class="mini">Setelah karakter pemain mati / pertarungan selesai, pemain harus menunggu selama ini sebelum bisa menyerang bos lagi. 0 = tanpa jeda.</p>
+
+      <label for="wbNextBoss">Bos selanjutnya</label>
+      <select id="wbNextBoss"><option value="">Ikut urutan / mode di atas</option><option value="beholder">Beholder</option><option value="centaur">Centaur</option><option value="alchemist">Alchemist</option></select>
+      <p class="mini">Bos ini yang muncul pada pertarungan BERIKUTNYA (sekali pakai, setelah itu kembali ke urutan biasa).</p>
+
       <label for="wbReason">Alasan perubahan (wajib, minimal 4 karakter)</label><input id="wbReason" maxlength="500" autocomplete="off" placeholder="Contoh: atur ulang bos dunia">
       <div class="toolbar">
         <button type="button" id="btnWbSave">Simpan</button>
@@ -1003,7 +1011,7 @@ const ACTIVITY_LABELS = {
   meat_purchased: "Pemain membeli daging", meat_consumed: "Pemain memakai daging",
   reward_code_claimed: "Pemain menukar kode hadiah", mail_claimed: "Pemain mengklaim Surat",
   native_wallet_observed: "Saldo game berubah (terpantau)",
-  mail_sent: "Admin mengirim Surat", reward_code_created: "Admin membuat kode hadiah",
+  mail_delivery: "Item Surat dilaporkan APK (masuk/ditolak/tertunda di Pesan game)", mail_sent: "Admin mengirim Surat", reward_code_created: "Admin membuat kode hadiah",
   reward_code_enabled: "Admin mengaktifkan kode hadiah", reward_code_updated: "Admin mengubah kode hadiah", reward_code_deleted: "Admin menghapus kode hadiah", reward_code_disabled: "Admin menonaktifkan kode hadiah",
   admin_save_cave_boss_schedule: "Admin menyimpan jadwal Boss Gua", admin_trigger_cave_boss_now: "Admin memanggil Boss Gua sekarang",
   admin_clear_cave_boss_override: "Admin menghentikan override Boss Gua", admin_save_event_store: "Admin menyimpan Event Shop",
@@ -1208,6 +1216,20 @@ errTimer = setInterval(() => {
 setInterval(() => { if (creds && dashboardOpen && currentPage !== "error") gameAdminRequest("list_error_logs", { limit: 1, only_open: true }).then(r => { errCounts = r.counts || errCounts; updateErrBadge(); }).catch(() => {}); }, 60000);
 
 // ---------------- In-game Surat: mail is not sent as an email ----------------
+// v1.3.9: status pengiriman item ke panel Pesan game, dilaporkan APK 1.3.9+ (server: aksi report_mail_delivery).
+function mailDeliveryHtml(m) {
+  const r = m.reward_config || {};
+  if (!(Array.isArray(r.gear) && r.gear.length)) return "";
+  const d = m.delivery;
+  if (!d) return m.claimed_at ? "<br><b>Belum ada laporan dari game</b><br><span class=\"mini\">APK lama (sebelum 1.3.9) atau game belum dibuka</span>" : "";
+  const n = d.total ? ` ${Number(d.done) || 0}/${Number(d.total) || 0}` : "";
+  const apk = d.apk ? ` · APK ${escapeHtml(d.apk)}` : "";
+  const when = d.reported_at ? `<br><span class="mini">${escapeHtml(formatDate(d.reported_at))}</span>` : "";
+  const code = d.code ? `<br><span class="mini">${escapeHtml(d.code)}</span>` : "";
+  if (d.status === "delivered") return `<br><b>✓ Masuk Pesan game</b>${n}${apk}${code}${when}`;
+  if (d.status === "item_rejected") return `<br><b>✗ Item ditolak game</b>${n}${apk}${code}${when}`;
+  return `<br><b>… Tertunda</b>${n}${apk}${code}${when}`;
+}
 async function loadPlayerMail() {
   const rows = admin$("playerMailRows");
   if (!rows) return;
@@ -1221,7 +1243,7 @@ async function loadPlayerMail() {
       if (Array.isArray(r.gear) && r.gear.length) reward += " • Item: " + r.gear.map(g => `${gearName(g.index)} (${qualityLabel(g.quality, g.index)}) x${g.count}`).join(", ");
       const pl = playersCache.find(x => x.player_uuid === m.player_uuid);
       const who = pl ? `${pl.nickname || pl.google_name || "Pemain"} (ID ${pl.player_id ?? "-"})` : m.recipient_email;
-      return `<tr><td>${escapeHtml(who)}</td><td>${escapeHtml(m.subject)}</td><td>${escapeHtml(reward)}</td><td>${escapeHtml(formatDate(m.created_at))}</td><td>${m.claimed_at ? "Sudah masuk<br>"+escapeHtml(formatDate(m.claimed_at)) : (Object.entries(r).some(([k, v]) => k === "gear" ? Array.isArray(v) && v.length : Number(v) > 0) ? "Menunggu pemain online" : "Tanpa hadiah")}</td></tr>`;
+      return `<tr><td>${escapeHtml(who)}</td><td>${escapeHtml(m.subject)}</td><td>${escapeHtml(reward)}</td><td>${escapeHtml(formatDate(m.created_at))}</td><td>${m.claimed_at ? "Sudah masuk<br>"+escapeHtml(formatDate(m.claimed_at)) : (Object.entries(r).some(([k, v]) => k === "gear" ? Array.isArray(v) && v.length : Number(v) > 0) ? "Menunggu pemain online" : "Tanpa hadiah")}${mailDeliveryHtml(m)}</td></tr>`;
     }).join("") : `<tr><td colspan="5">Belum ada Surat terkirim.</td></tr>`;
   } catch (e) { rows.innerHTML = `<tr><td colspan="5">${escapeHtml(e.message)}</td></tr>`; }
 }
@@ -1258,6 +1280,7 @@ admin$("btnSendPlayerMail").onclick = async () => {
       meat: Number(admin$("mailMeat").value || 0)
     };
     if (mailGear.length) reward.gear = mailGear.map(g => ({ index: g.index, quality: g.quality, count: g.count }));
+    const mailGearSent = mailGear.length > 0;
     const data = await gameAdminRequest("send_player_mail", {
       ...(mailPickedUuid ? { player_uuid: mailPickedUuid } : { player_id: manualId }),
       subject: admin$("mailSubject").value.trim(),
@@ -1265,7 +1288,9 @@ admin$("btnSendPlayerMail").onclick = async () => {
       expires_at: localDateTimeToIso("mailExpiresAt"), reason: admin$("mailReason").value.trim()
     });
     status.textContent = data.has_reward
-      ? `Hadiah untuk ${data.player.nickname || data.player.player_id} terkirim. Masuk otomatis ke saldo game saat game pemain online (sekitar 20 detik).`
+      ? (mailGearSent
+          ? `Surat untuk ${data.player.nickname || data.player.player_id} terkirim. Saldo masuk otomatis; ITEM masuk panel Pesan game (pemain menekan Klaim). Cek kolom Status di Riwayat Surat: "✓ Masuk Pesan game" muncul setelah game melaporkan.`
+          : `Hadiah untuk ${data.player.nickname || data.player.player_id} terkirim. Masuk otomatis ke saldo game saat game pemain online (sekitar 20 detik).`)
       : `Surat untuk ${data.player.nickname || data.player.player_id} tercatat (tanpa hadiah).`;
     admin$("mailMessage").value = ""; admin$("mailReason").value = "";
     mailGear = []; renderGearList();
@@ -1633,6 +1658,8 @@ function wbFill(s, stats) {
   admin$("wbAuto").checked = s.auto_mode !== false;
   admin$("wbFixedBoss").value = WB_ORDER.indexOf(s.fixed_boss) >= 0 ? s.fixed_boss : "centaur";
   admin$("wbRespawn").value = s.respawn_seconds == null ? 120 : s.respawn_seconds;
+  admin$("wbCooldown").value = s.attack_cooldown_seconds == null ? 60 : s.attack_cooldown_seconds;
+  admin$("wbNextBoss").value = WB_ORDER.indexOf(s.next_boss) >= 0 ? s.next_boss : "";
   wbRenderMode();
 }
 function wbRenderMatches(rows, active) {
@@ -1670,7 +1697,9 @@ async function loadWorldBossAdmin() {
 function wbCollect() {
   const rs = Number(admin$("wbRespawn").value);
   if (!Number.isInteger(rs) || rs < 0 || rs > 3600) throw new Error("Jeda sebelum bos berikutnya harus 0 sampai 3600 detik.");
-  return { enabled: admin$("wbEnabled").checked, auto_mode: admin$("wbAuto").checked, fixed_boss: admin$("wbFixedBoss").value, respawn_seconds: rs };
+  const cd = Number(admin$("wbCooldown").value);
+  if (!Number.isInteger(cd) || cd < 0 || cd > 3600) throw new Error("Jeda serang ulang harus 0 sampai 3600 detik.");
+  return { enabled: admin$("wbEnabled").checked, auto_mode: admin$("wbAuto").checked, fixed_boss: admin$("wbFixedBoss").value, respawn_seconds: rs, attack_cooldown_seconds: cd, next_boss: admin$("wbNextBoss").value };
 }
 async function wbRun(btn, fn) {
   const status = admin$("wbStatus"); btn.disabled = true;

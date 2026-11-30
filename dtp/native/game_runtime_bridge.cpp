@@ -1510,6 +1510,14 @@ void addGearNoticeBody(void* arg) {
     notice.vc = nullptr;
     job->addNotice(job->mgr, &notice);
 }
+// v1.3.9: baca-balik DIAGNOSTIK setelah entri ditulis: NoticesManager::isNoticesEmpty() seharusnya false.
+// Tidak mengubah alur (arti nilai ini belum diuji di perangkat); hanya dicantumkan di hasil: empty_after=0/1/-1(tak terbaca).
+using IsNoticesEmptyFn = bool (*)(void* self);
+struct EmptyProbeJob { IsNoticesEmptyFn fn; void* mgr; int value; };
+void emptyProbeBody(void* arg) {
+    EmptyProbeJob* j = static_cast<EmptyProbeJob*>(arg);
+    j->value = j->fn(j->mgr) ? 1 : 0;
+}
 }  // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -1547,7 +1555,13 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative(
                                          : "GEAR_GENERATE_FAULTED|invalid_index_or_not_ready");
     }
     if (job.invalid) return result(env, "GEAR_INVALID|generated_item_empty");
-    char text[96];
-    snprintf(text, sizeof(text), "OK|notice_gear=%d;q=%d;int=%d", index, quality, job.gearInt);
+    int emptyAfter = -1;
+    IsNoticesEmptyFn isEmptyFn = reinterpret_cast<IsNoticesEmptyFn>(symbol(game, "_ZN14NoticesManager14isNoticesEmptyEv"));
+    if (isEmptyFn) {
+        EmptyProbeJob pj{isEmptyFn, job.mgr, -1};
+        if (runGuarded(emptyProbeBody, &pj)) emptyAfter = pj.value;
+    }
+    char text[128];
+    snprintf(text, sizeof(text), "OK|notice_gear=%d;q=%d;int=%d;empty_after=%d", index, quality, job.gearInt, emptyAfter);
     return result(env, text);
 }

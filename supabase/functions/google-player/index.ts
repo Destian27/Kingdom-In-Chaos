@@ -1,3 +1,5 @@
+// v1.3.9: aksi BARU report_mail_delivery (APK melaporkan nasib item surat di panel Pesan game; dibaca admin di Riwayat Surat). Tanpa perubahan SQL.
+// v1.3.8: tidak ada perubahan logika. Surat berisi item peralatan tetap diklaim server otomatis (atomik, sekali); APK 1.3.8 menaruh item di panel Pesan game dan pemain menekan Klaim sendiri (tidak langsung ke tas).
 // v1.3.1: tidak ada perubahan logika (hanya nomor versi cek kesehatan; selaras dengan game-admin v1.3.1 dan SQL GABUNGAN v1_3_1).
 // v1.3.3: DAFTAR & MASUK kembali memakai NAMA PENGGUNA + KATA SANDI (aksi register & login). Email + OTP dihapus; tidak perlu secret email. Selebihnya sama dengan v1.3.2.
 // v1.2.3: BOS DUNIA damage langsung dari karakter. Aksi baru wb_hit (APK mengirim damage tiap ~1 detik -> HP bos turun seketika; balasan memuat hit_ended/hit_match_id agar bos di game mati bila HP server 0 atau admin mengganti pertarungan). Skor (wb_state) kini hanya Poin peringkat. Wajib jalankan SQL GABUNGAN v1_2_3.
@@ -96,6 +98,31 @@ async function reportClientError(identity: Identity, body: Record<string, unknow
   await logError(kind === "crash" ? "game_crash" : "game_error", String(body.client_action ?? kind).slice(0, 60),
     message || (kind === "crash" ? "Game keluar sendiri" : "Error game"), null,
     { source: "apk", detail, player: identity, device, version, severity: kind === "crash" ? "error" : "warning" });
+  return { logged: true };
+}
+
+// v1.3.9: APK melaporkan nasib item surat di panel Pesan game (delivered / item_rejected / deferred).
+// Hanya mencatat satu baris aktivitas (game_google_activity, action "mail_delivery") - tidak ada perubahan skema SQL.
+// Surat harus milik pemain yang login. Admin membaca laporan terbaru per surat di Riwayat Surat.
+async function reportMailDelivery(identity: Identity, body: Record<string, unknown>) {
+  const mailId = typeof body.mail_id === "string" ? body.mail_id.trim().toLowerCase() : "";
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(mailId)) throw new Error("ID surat tidak valid.");
+  const status = typeof body.status === "string" ? body.status : "";
+  if (!["delivered", "item_rejected", "deferred"].includes(status)) throw new Error("Status pengiriman tidak valid.");
+  const player = await requireData<any>(service.from("game_google_players")
+    .select("player_uuid").eq("google_sub", identity.sub).single());
+  const mail = await requireData<any>(service.from("game_google_player_mail")
+    .select("mail_id").eq("mail_id", mailId).eq("player_uuid", player.player_uuid).maybeSingle());
+  if (!mail) throw new Error("Surat tidak ditemukan untuk akun ini.");
+  const count = (key: string) => { const n = Number(body[key]); return Number.isInteger(n) && n >= 0 && n <= 9999 ? n : 0; };
+  const { error } = await service.from("game_google_activity").insert({
+    actor_type: "player", player_uuid: player.player_uuid, actor_email: identity.email, action: "mail_delivery",
+    details: {
+      mail_id: mailId, status, code: String(body.code ?? "").slice(0, 160),
+      done: count("done"), total: count("total"), apk: String(body.apk ?? "").slice(0, 20),
+    },
+  });
+  if (error) throw new Error("Gagal mencatat laporan pengiriman: " + error.message);
   return { logged: true };
 }
 
@@ -838,7 +865,7 @@ function wbStateJson(v: Record<string, any>) {
     matchid: wbInt(v.match_id, 0),
     get_rt_data_interval: String(wbInt(st.rt_interval_seconds, 1)),
     damage_factor: String(Number(st.damage_factor) > 0 ? Number(st.damage_factor) : 1),
-    boss_time: wbBossTime(v), wait_time: 0, total_wait_time: 0,
+    boss_time: wbBossTime(v), wait_time: 0, total_wait_time: wbInt(st.attack_cooldown_seconds, 0),
     myrank: wbInt(v.my_rank, 0), myscore: wbInt(v.my_score, 0),
   };
   const lb = v.last_blood as Record<string, unknown> | null;
@@ -852,7 +879,8 @@ function wbStateJson(v: Record<string, any>) {
 // start_world_boss_battle.php
 function wbStartJson(v: Record<string, any>) {
   return {
-    status: wbState(v), wait_time: 0, boss_time: wbBossTime(v), cur_hp: wbInt(v.cur_hp, 0),
+    status: wbState(v), wait_time: wbInt(v.wait_time, 0), total_wait_time: wbInt(v.total_wait_time, 0),
+    boss_time: wbBossTime(v), cur_hp: wbInt(v.cur_hp, 0),
     uvryid: typeof v.ticket === "string" ? v.ticket : "",
   };
 }
@@ -935,9 +963,13 @@ async function worldBossAction(identity: Identity, action: string, body: Record<
     const raw = Math.floor(Number(body.damage));
     const damage = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 2000000000) : 0;
     if (!/^[0-9a-f]{32}$/.test(ticket)) throw Object.assign(new Error("Tiket pertarungan tidak valid."), { status: 400 });
-    const v = await wbCall("game_wb_hit", { ...me, p_ticket: ticket, p_damage: damage });
+    const isFinal = body.final === true || body.final === "true" || body.final === 1 || body.final === "1";
+    const v = await wbCall("game_wb_hit", { ...me, p_ticket: ticket, p_damage: damage, p_final: isFinal });
+    const curHp = wbInt(v.cur_hp, 0), totalHp = wbInt(v.total_hp, 1);
     return {
-      status: wbState(v), cur_hp: wbInt(v.cur_hp, 0), total_hp: wbInt(v.total_hp, 1), matchid: wbInt(v.match_id, 0),
+      // final_pct = sisa HP bos dalam persen setelah damage terakhir (bos mati langsung = 0; tersisa 67% = 67).
+      final_pct: curHp <= 0 ? 0 : Math.min(100, Math.round((curHp / Math.max(1, totalHp)) * 10000) / 100), final: isFinal,
+      status: wbState(v), cur_hp: curHp, total_hp: totalHp, matchid: wbInt(v.match_id, 0),
       hit_match_id: wbInt(v.hit_match_id, 0), hit_applied: wbInt(v.hit_applied, 0), hit_ended: v.hit_ended === true,
     };
   }
@@ -1249,7 +1281,7 @@ Deno.serve(async (request: Request) => {
       const { error: pvError } = await service.rpc("game_arena_top", { p_limit: 1 });
       checks["fungsi game_arena_top"] = pvError ? `GAGAL: ${pvError.message}` : "ok";
       const allOk = Object.values(checks).every((v) => v === "ok");
-      return json({ ok: allOk, data: { version: "1.3.3-login-password+1.2.3-bos+1.1.7-arena", login: "nama pengguna + kata sandi", guest_code: true, bos_dunia: "wb_*", arena: "pv_*", checks } }, allOk ? 200 : 500);
+      return json({ ok: allOk, data: { version: "1.3.9-lapor-pengiriman+1.3.8-pesan-klaim+1.3.3-login-password+1.2.3-bos+1.1.7-arena", login: "nama pengguna + kata sandi", guest_code: true, bos_dunia: "wb_*", arena: "pv_*", checks } }, allOk ? 200 : 500);
     }
     // v1.0.9: Kode Hadiah boleh dipakai TANPA login.
     if (action === "redeem_code_guest") {
@@ -1294,6 +1326,9 @@ Deno.serve(async (request: Request) => {
       data = pulled;
       // Hanya memicu dashboard admin bila ada surat yang baru diklaim; polling kosong tetap senyap.
       readOnlyPoll = pulled.auto_claimed === 0;
+    } else if (action === "report_mail_delivery") {
+      data = await reportMailDelivery(identity, body);
+      readOnlyPoll = true; // laporan status bukan aktivitas pemain (tidak memicu siaran ke dashboard)
     } else if (action === "get_mail") {
       data = await getPlayerInbox(identity);
     } else if (action === "claim_mail") {

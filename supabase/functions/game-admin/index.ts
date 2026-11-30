@@ -1,3 +1,5 @@
+// v1.3.8: tidak ada perubahan logika (admin tetap mengirim item lewat Surat; APK 1.3.8 menaruhnya di panel Pesan untuk diklaim pemain).
+// v1.3.1: Simpan Hero + GANTI BOS LANGSUNG. save_world_boss_settings menerima settings.swap_boss (beholder/centaur/alchemist): setelah statistik tersimpan dan diterapkan, pertarungan berjalan ditutup (bos lama langsung mati) dan bos itu dibuka dengan statistik baru + HP penuh, dalam satu panggilan. Balasan memuat swapped_match. Wajib jalankan SQL GABUNGAN v1_3_1.
 // v1.2.3: Bos Dunia REALTIME dari admin. Aksi baru world_boss_set_hp (mode kill / full / set / percent) mengubah HP pertarungan yang sedang berjalan; pemain yang sedang bertarung menerima perubahan dalam 1-2 detik (bos di game ikut mati bila HP 0). Ganti boss = world_boss_open_now (pertarungan lama berakhir, bos di game pemain langsung mati dan layar hasil muncul). get_world_boss_admin kini mengirim total damage per pemain. Wajib jalankan SQL GABUNGAN v1_2_3.
 // v1.2.1: HERO BOS (Alchemist, Beholder, Centaur). boss_stats kini menerima per hero: hp (Darah), attack (Damage/serangan), armor. Kosong/null = nilai ASLI game. Regenerasi tetap mati dan HP tidak pernah naik. Aksi Boss Gua trigger_cave_boss_now / clear_cave_boss_override tetap ada di function tetapi tombolnya dihapus dari panel. Wajib jalankan SQL GABUNGAN v1_2_1 lebih dulu.
 // v1.2.0: Bos Dunia DIROMBAK. Pengaturan hanya: enabled, auto_mode (otomatis beholder -> centaur -> alchemist; harus mati dulu baru ganti), fixed_boss (mode manual), respawn_seconds, dan DARAH per boss (boss_stats[{boss_name, hp}], hp kosong/null = darah ASLI game). Serangan/armor/regen/pengali damage tidak bisa diubah lagi (selalu asli, HP boss tidak pernah naik). Wajib jalankan SQL GABUNGAN v1_2_0 lebih dulu.
@@ -466,6 +468,12 @@ function validateRewardConfig(raw: unknown, allowGear = false) {
   const reward: Record<string, unknown> = {};
   let positive = false;
   for (const [key, value] of Object.entries(raw)) {
+    if (key === "clear_gear") {
+      // v1.3.2: perintah hapus semua perlengkapan di tas pemain (yang sedang dipakai hero tidak ikut terhapus).
+      if (!allowGear) throw new Error("Perintah hapus perlengkapan hanya bisa dikirim lewat Surat.");
+      if (Number(value) === 1 || value === true) { reward.clear_gear = 1; positive = true; }
+      continue;
+    }
     if (key === "gear") {
       if (!allowGear) throw new Error("Item peralatan hanya bisa dikirim lewat Surat.");
       const gear = validateGear(value);
@@ -654,9 +662,37 @@ async function recordAdminActivity(
 
 // ---------------- In-game Surat mailbox (v17.14) ----------------
 async function listPlayerMail() {
-  return await requireData<any[]>(service.from("game_google_player_mail")
+  const mails = await requireData<any[]>(service.from("game_google_player_mail")
     .select("mail_id, player_uuid, recipient_email, subject, message, reward_config, admin_name, reason, created_at, expires_at, claimed_at")
     .order("created_at", { ascending: false }).limit(300));
+  // v1.3.9: status pengiriman item ke panel Pesan game = laporan terbaru dari APK (game_google_activity, action "mail_delivery").
+  // Tambahan saja: bila gagal dibaca, daftar surat tetap tampil (delivery = null).
+  try {
+    const rows = await requireData<any[]>(service.from("game_google_activity")
+      .select("created_at, details").eq("action", "mail_delivery")
+      .order("created_at", { ascending: false }).limit(1000));
+    const latest = new Map<string, any>();
+    for (const r of rows) {
+      const id = String(r.details?.mail_id ?? "");
+      if (id && !latest.has(id)) latest.set(id, { ...r.details, reported_at: r.created_at });
+    }
+    for (const m of mails) m.delivery = latest.get(String(m.mail_id)) ?? null;
+  } catch (error) {
+    console.warn("Status pengiriman surat tidak terbaca:", (error as Error).message);
+  }
+  return mails;
+}
+
+// v1.3.2: Hapus semua perlengkapan di TAS pemain (bukan yang sedang dipakai hero). Dikirim sebagai surat khusus
+// { clear_gear: 1 } yang diklaim otomatis lalu dieksekusi APK saat game pemain online.
+async function clearPlayerGear(adminId: string, adminName: string, body: Record<string, unknown>) {
+  const reason = cleanText(body.reason, 4, 500, "Alasan hapus perlengkapan");
+  return await sendPlayerMail(adminId, adminName, {
+    player_uuid: body.player_uuid, player_id: body.player_id,
+    subject: "Pembersihan perlengkapan",
+    message: "Admin membersihkan perlengkapan di tas Anda. Perlengkapan yang sedang dipakai tidak terhapus.",
+    reward_config: { clear_gear: 1 }, reason,
+  });
 }
 
 async function sendPlayerMail(adminId: string, adminName: string, body: Record<string, unknown>) {
@@ -746,6 +782,13 @@ async function saveWorldBossSettings(body: Record<string, unknown>) {
     if (!WB_BOSS_ORDER.includes(fb)) throw new Error("Boss pilihan harus salah satu dari: beholder, centaur, alchemist.");
     patch.fixed_boss = fb;
   }
+  // v1.4.0: jeda serang ulang pemain (detik) dan "bos selanjutnya" (kosong = ikut urutan/mode biasa).
+  if (src.attack_cooldown_seconds !== undefined) patch.attack_cooldown_seconds = wbIntRange(src.attack_cooldown_seconds, 0, 3600, "Jeda serang ulang (detik)");
+  if (src.next_boss !== undefined) {
+    const nb = typeof src.next_boss === "string" ? src.next_boss.trim() : "";
+    if (nb !== "" && !WB_BOSS_ORDER.includes(nb)) throw new Error("Bos selanjutnya harus salah satu dari: beholder, centaur, alchemist.");
+    patch.next_boss = nb === "" ? null : nb;
+  }
   if (src.respawn_seconds !== undefined) patch.respawn_seconds = wbIntRange(src.respawn_seconds, 0, 3600, "Jeda boss berikutnya (detik)");
   if (src.boss_names !== undefined) {
     if (!Array.isArray(src.boss_names) || src.boss_names.length < 1 || src.boss_names.length > 10) throw new Error("Daftar nama boss harus 1-10 item.");
@@ -813,7 +856,14 @@ async function saveWorldBossSettings(body: Record<string, unknown>) {
     if (ap.error) throw Object.assign(new Error("Statistik tersimpan, tetapi gagal diterapkan ke pertarungan berjalan. Jalankan SQL GABUNGAN v1_2_1. (" + ap.error.message + ")"), { status: 503 });
     applied = Number(ap.data) || 0;
   }
-  return { settings: saved, applied_matches: applied };
+  // v1.3.1: ganti bos langsung (bos lama mati, bos terpilih muncul dengan statistik baru + HP penuh).
+  let swappedMatch: unknown = null;
+  if (src.swap_boss !== undefined && src.swap_boss !== null && src.swap_boss !== "") {
+    const sb = typeof src.swap_boss === "string" ? src.swap_boss.trim() : "";
+    if (!WB_BOSS_ORDER.includes(sb)) throw new Error("Bos yang diganti harus salah satu dari: beholder, centaur, alchemist.");
+    swappedMatch = await requireData<any>(service.rpc("game_wb_admin_open_now", { p_boss: sb }));
+  }
+  return { settings: saved, applied_matches: applied, swapped_match: swappedMatch };
 }
 async function worldBossOpenNow(body: Record<string, unknown>) {
   cleanText(body.reason, 4, 500, "Alasan membuka Bos Dunia");
@@ -874,6 +924,7 @@ function describeAdminCommand(action: string, body: Record<string, unknown>): Re
     const src = isObject(body.settings) ? body.settings : body;
     details.kolom = Object.keys(src).filter((k) => k !== "reason" && k !== "action" && k !== "settings").slice(0, 20);
     if (src.auto_mode !== undefined) details.mode = src.auto_mode === true ? "otomatis" : "manual: " + String(src.fixed_boss ?? "");
+    if (typeof src.swap_boss === "string" && src.swap_boss) details.ganti_bos = src.swap_boss;
     if (Array.isArray(src.boss_stats)) details.hero = (src.boss_stats as unknown[]).map((r) => isObject(r) ? `${String(r.boss_name)}: hp=${r.hp ?? r.total_hp ?? "asli"}, damage=${r.attack ?? "asli"}, armor=${r.armor ?? "asli"}` : "").filter(Boolean);
   } else if (action === "save_event_store") {
     const cfg = isObject(body.config) ? body.config : {};
@@ -1017,6 +1068,7 @@ Deno.serve(async (request: Request) => {
     else if (action === "list_player_mail") result = await listPlayerMail();
     else if (action === "list_google_activity") result = await listGoogleActivity();
     else if (action === "send_player_mail") result = await sendPlayerMail(user.id, actorLabel(user), body);
+    else if (action === "clear_player_gear") result = await clearPlayerGear(user.id, actorLabel(user), body);
     else if (action === "delete_google_player") result = await deleteGooglePlayer(user.id, actorLabel(user), body);
     else if (action === "create_reward_code") result = await createRewardCode(user.id, body);
     else if (action === "set_reward_code_enabled") result = await setRewardCodeEnabled(user.id, body);

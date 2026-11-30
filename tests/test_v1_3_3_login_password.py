@@ -14,7 +14,7 @@ def test_signup_uses_password_backend():
     assert "callBackend(false, user, pass)" in s and "callBackend(true, user, pass)" in s
 
 def test_server_register_enabled():
-    ts = read(ROOT / "kingdom-in-chaos-dtp-player-function-v1_3_3.ts")
+    ts = read(ROOT / "kingdom-in-chaos-dtp-player-function-v1_3_9.ts")
     assert 'action === "register" || action === "login"' in ts
     assert 'if (action === "otp_request")' not in ts
     assert read(ROOT / "supabase/functions/google-player/index.ts") == ts

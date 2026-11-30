@@ -149,6 +149,11 @@ public final class PlayerBackend {
         return requestSavedAccount("pull_rewards", new JSONObject());
     }
 
+    /** v1.3.9: laporkan nasib item surat di panel Pesan game (masuk / ditolak / tertunda). Admin membacanya di Riwayat Surat. */
+    public JSONObject reportMailDelivery(JSONObject body) throws IOException {
+        return requestSavedAccount("report_mail_delivery", body);
+    }
+
     /** Uploads a read-only observation of the current native game wallet. */
     public JSONObject syncNativeWallet(int coins, int crystals, int goblinCoins, int meat) throws IOException {
         JSONObject body = new JSONObject();
