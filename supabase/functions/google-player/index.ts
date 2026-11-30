@@ -1,3 +1,6 @@
+// v1.3.0: DAFTAR & MASUK memakai EMAIL + KODE OTP (aksi otp_request, email_verify, set_nickname). Wajib jalankan SQL PATCH v1_3_0 (email-otp) dan set secret BREVO_API_KEY/RESEND_API_KEY + MAIL_FROM_EMAIL. Selebihnya sama dengan v1.2.6.
+// v1.2.3: BOS DUNIA damage langsung dari karakter. Aksi baru wb_hit (APK mengirim damage tiap ~1 detik -> HP bos turun seketika; balasan memuat hit_ended/hit_match_id agar bos di game mati bila HP server 0 atau admin mengganti pertarungan). Skor (wb_state) kini hanya Poin peringkat. Wajib jalankan SQL GABUNGAN v1_2_3.
+// v1.2.2: wb_realtime kini ikut mengirim matchid (klien memakainya agar HP bos tidak pernah tampak naik). Logika lain sama dengan v1.1.9; wajib jalankan SQL GABUNGAN v1_2_2.
 // v1.1.9: Bos Dunia: HP boss regenerasi, statistik/damage per boss dari admin (Centaur, Alchemist, Beholder). Logika JSON tidak berubah; ping kini ikut memeriksa SQL v1_1_9. Wajib jalankan SQL GABUNGAN v1_1_9 lebih dulu.
 // v1.1.7: ARENA / Pertandingan Peringkat online (pemain asli + bot). Menambah aksi pv_up, pv_opp, pv_start, pv_top, pv_rec, pv_find. Wajib jalankan SQL GABUNGAN v1_1_7 (BAGIAN 6d) lebih dulu.
 // v1.1.4: LOG ERROR otomatis ke tabel game_error_logs (kategori edge_player/auth/database) + aksi report_client_error (laporan crash/error dari APK). Wajib jalankan SQL GABUNGAN v1_1_4 lebih dulu.
@@ -254,6 +257,7 @@ async function registerPlayer(body: Record<string, unknown>) {
 
 // Masuk: nama pengguna + kata sandi. Pesan salah dibuat sama agar nama pengguna tidak bisa ditebak.
 async function loginPlayer(body: Record<string, unknown>) {
+  if (typeof body.nickname === "string" && body.nickname.includes("@")) return await loginWithDeviceSecret(body); // v1.3.0
   const nickname = typeof body.nickname === "string" ? body.nickname.trim() : "";
   const password = typeof body.password === "string" ? body.password : "";
   if (nickname.length < 3 || nickname.length > 25 || password.length < 4 || password.length > 30) {
@@ -290,6 +294,196 @@ async function loginPlayer(body: Record<string, unknown>) {
   return { player, result: { token: await issueSessionToken(player.player_uuid), profile: player, economy } };
 }
 
+
+// =====================================================================
+// v1.3.0: DAFTAR & MASUK dengan EMAIL + KODE OTP (menggantikan Nama Pengguna + Kata Sandi untuk akun baru).
+// Alur: otp_request(email) -> kode 6 digit dikirim ke email -> email_verify(email, code[, nickname]).
+//  - Email belum terdaftar  -> akun dibuat (nickname wajib, unik). Email sudah terdaftar -> masuk.
+//  - OTP: hash HMAC (tidak disimpan polos), berlaku 10 menit, sekali pakai, maks 5 salah, jeda kirim ulang 60 detik,
+//    maks 5 kiriman/jam/email (diatur fungsi SQL game_email_otp_issue / game_email_otp_verify, atomik).
+//  - Setelah verifikasi server memberi device_secret acak (hanya hash SHA-256 disimpan). APK menyimpannya terenkripsi
+//    dan memakainya untuk masuk ulang otomatis lewat aksi `login` (nickname=email, password=device_secret) tanpa OTP baru.
+//  - Akun lama (Nama Pengguna + Kata Sandi) tetap bisa masuk; daftar akun baru dengan sandi dinonaktifkan.
+// Rahasia function (Supabase -> Edge Functions -> Secrets):
+//   BREVO_API_KEY   (atau RESEND_API_KEY)   MAIL_FROM_EMAIL   MAIL_FROM_NAME (opsional)   MAIL_PROVIDER (opsional: brevo|resend)
+// =====================================================================
+const OTP_TTL_SECONDS = 600;
+const MAX_DEVICE_SECRETS = 10;
+const BREVO_API_KEY = Deno.env.get("BREVO_API_KEY") ?? "";
+const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
+const MAIL_FROM_EMAIL = Deno.env.get("MAIL_FROM_EMAIL") ?? "";
+const MAIL_FROM_NAME = Deno.env.get("MAIL_FROM_NAME") ?? "Kingdom In Chaos DTP";
+const MAIL_PROVIDER = (Deno.env.get("MAIL_PROVIDER") ?? (BREVO_API_KEY ? "brevo" : RESEND_API_KEY ? "resend" : "")).toLowerCase();
+
+function normalizeEmail(value: unknown): string {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (email.length < 5 || email.length > 254 || !/^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(email)) {
+    throw new Error("Masukkan alamat email yang valid.");
+  }
+  return email;
+}
+function readNickname(value: unknown): string {
+  const nickname = typeof value === "string" ? value.trim() : "";
+  if (nickname.length < 3 || nickname.length > 25) throw new Error("Nama panggilan harus terdiri dari 3–25 karakter.");
+  if (!/^[\p{L}\p{N} _.-]+$/u.test(nickname)) throw new Error("Nama panggilan hanya boleh memakai huruf, angka, spasi, titik, garis bawah, atau tanda hubung.");
+  return nickname;
+}
+function randomOtp(): string {
+  const buf = new Uint32Array(1);
+  const limit = Math.floor(0x100000000 / 1_000_000) * 1_000_000; // buang bias modulo
+  do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+  return String(buf[0] % 1_000_000).padStart(6, "0");
+}
+async function otpHash(email: string, code: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", encoder.encode("kic-email-otp:" + SESSION_SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return toHex(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(`${email}|${code}`))));
+}
+async function sha256Hex(text: string): Promise<string> {
+  return toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text))));
+}
+
+async function sendOtpEmail(email: string, code: string) {
+  if (!MAIL_PROVIDER || !MAIL_FROM_EMAIL) {
+    throw Object.assign(new Error("Pengiriman email belum dikonfigurasi di server. Hubungi admin."), { status: 503 });
+  }
+  const subject = `Kode masuk ${code} — Kingdom In Chaos DTP`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:420px;margin:auto;padding:20px;border:1px solid #e0c9a0;border-radius:12px;background:#fff8ea">`
+    + `<h2 style="margin:0 0 8px;color:#7a1f2e">Kingdom In Chaos DTP</h2>`
+    + `<p style="margin:0 0 12px;color:#333">Kode OTP kamu:</p>`
+    + `<p style="font-size:34px;letter-spacing:8px;font-weight:700;margin:0 0 12px;color:#222">${code}</p>`
+    + `<p style="margin:0;color:#555;font-size:13px">Berlaku ${OTP_TTL_SECONDS / 60} menit dan hanya sekali pakai. Jangan bagikan kode ini kepada siapa pun, termasuk admin. Abaikan email ini bila kamu tidak memintanya.</p></div>`;
+  const text = `Kode OTP Kingdom In Chaos DTP: ${code}\nBerlaku ${OTP_TTL_SECONDS / 60} menit, sekali pakai. Jangan bagikan kode ini kepada siapa pun.`;
+  let response: Response;
+  if (MAIL_PROVIDER === "brevo") {
+    response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": BREVO_API_KEY, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ sender: { name: MAIL_FROM_NAME, email: MAIL_FROM_EMAIL }, to: [{ email }], subject, htmlContent: html, textContent: text }),
+    });
+  } else if (MAIL_PROVIDER === "resend") {
+    response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { authorization: `Bearer ${RESEND_API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ from: `${MAIL_FROM_NAME} <${MAIL_FROM_EMAIL}>`, to: [email], subject, html, text }),
+    });
+  } else {
+    throw Object.assign(new Error("MAIL_PROVIDER tidak dikenal (pakai brevo atau resend)."), { status: 503 });
+  }
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => "")).slice(0, 400);
+    console.error(`Kirim email OTP gagal (${MAIL_PROVIDER} HTTP ${response.status}):`, detail);
+    throw Object.assign(new Error("Email kode OTP gagal dikirim. Coba lagi beberapa saat lagi."), { status: 502, detail: `${MAIL_PROVIDER} HTTP ${response.status}: ${detail}` });
+  }
+}
+
+async function findEmailPlayer(email: string) {
+  return await requireData<any>(service.from("game_google_players").select("*").eq("google_sub", `email:${email}`).maybeSingle());
+}
+
+// Langkah 1: kirim kode OTP ke email. Balasan memberi tahu apakah email baru (UI perlu meminta nama panggilan).
+async function otpRequest(body: Record<string, unknown>) {
+  const email = normalizeEmail(body.email);
+  const player = await findEmailPlayer(email);
+  const code = randomOtp();
+  const issued = await requireData<string>(service.rpc("game_email_otp_issue", {
+    p_email: email, p_code_hash: await otpHash(email, code), p_ttl_seconds: OTP_TTL_SECONDS,
+  }));
+  if (issued === "cooldown") throw Object.assign(new Error("Tunggu 60 detik sebelum meminta kode baru."), { status: 429 });
+  if (issued === "hourly") throw Object.assign(new Error("Terlalu banyak permintaan kode untuk email ini. Coba lagi dalam 1 jam."), { status: 429 });
+  try {
+    await sendOtpEmail(email, code);
+  } catch (e) {
+    await service.rpc("game_email_otp_revoke", { p_email: email }); // gagal kirim: jangan kunci jeda 60 detik
+    throw e;
+  }
+  return { sent: true, is_new: !player, cooldown_seconds: 60, expires_in: OTP_TTL_SECONDS };
+}
+
+async function issueDeviceSecret(playerUuid: string, deviceId: string): Promise<string> {
+  const secret = toHex(crypto.getRandomValues(new Uint8Array(32)));
+  await requireData<any>(service.from("game_player_device_secrets").insert({
+    secret_hash: await sha256Hex(secret), player_uuid: playerUuid, device_id: deviceId,
+  }).select("secret_hash").single());
+  // simpan hanya perangkat terbaru
+  const { data: rows } = await service.from("game_player_device_secrets").select("secret_hash")
+    .eq("player_uuid", playerUuid).order("last_used_at", { ascending: false });
+  const extra = (rows ?? []).slice(MAX_DEVICE_SECRETS).map((r: any) => r.secret_hash);
+  if (extra.length) await service.from("game_player_device_secrets").delete().in("secret_hash", extra);
+  return secret;
+}
+
+// Langkah 2: verifikasi OTP -> masuk (email sudah terdaftar) atau daftar (email baru, nickname wajib).
+async function emailVerify(body: Record<string, unknown>) {
+  const email = normalizeEmail(body.email);
+  const code = typeof body.code === "string" ? body.code.trim() : "";
+  if (!/^\d{6}$/.test(code)) throw new Error("Kode OTP harus 6 digit angka.");
+  const deviceId = typeof body.device_id === "string" && /^[A-Za-z0-9-]{16,64}$/.test(body.device_id) ? body.device_id : "";
+  let player = await findEmailPlayer(email);
+  const isNew = !player;
+  let nickname = "";
+  if (isNew) {
+    nickname = readNickname(body.nickname); // diperiksa SEBELUM OTP dipakai, agar kode tidak hangus karena nama salah/terpakai
+    const taken = await requireData<any>(service.from("game_google_players").select("player_uuid")
+      .ilike("nickname", escapeLike(nickname)).maybeSingle());
+    if (taken) throw new Error("Nama panggilan sudah dipakai. Pilih nama lain.");
+  }
+  const verdict = await requireData<string>(service.rpc("game_email_otp_verify", { p_email: email, p_code_hash: await otpHash(email, code) }));
+  if (verdict === "none") throw Object.assign(new Error("Belum ada kode untuk email ini. Minta kode terlebih dahulu."), { status: 401 });
+  if (verdict === "expired") throw Object.assign(new Error("Kode OTP sudah kedaluwarsa. Minta kode baru."), { status: 401 });
+  if (verdict === "locked") throw Object.assign(new Error("Terlalu banyak kode salah. Minta kode baru."), { status: 429 });
+  if (verdict !== "ok") throw Object.assign(new Error("Kode OTP salah."), { status: 401 });
+
+  if (isNew) {
+    try {
+      player = await requireData<any>(service.from("game_google_players").insert({
+        google_sub: `email:${email}`, email, email_verified: true, google_name: nickname, avatar_url: "",
+        nickname, profile_completed: true, last_seen_at: new Date().toISOString(),
+      }).select("*").single());
+    } catch (e) {
+      const dbMessage = String((e as { dbDetail?: string }).dbDetail ?? (e as Error).message);
+      if (/duplicate key|nickname_ci_uq/i.test(dbMessage)) throw new Error("Nama panggilan sudah dipakai. Minta kode baru lalu pilih nama lain.");
+      throw e;
+    }
+  } else {
+    await service.from("game_google_players").update({ last_seen_at: new Date().toISOString(), email_verified: true })
+      .eq("player_uuid", player.player_uuid);
+  }
+  const deviceSecret = await issueDeviceSecret(String(player.player_uuid), deviceId);
+  const economy = await loadWallet(player.player_uuid);
+  return { player, result: { token: await issueSessionToken(player.player_uuid), profile: player, economy, device_secret: deviceSecret, is_new: isNew } };
+}
+
+// Masuk ulang otomatis oleh APK: nickname = email, password = device_secret hasil email_verify.
+async function loginWithDeviceSecret(body: Record<string, unknown>) {
+  const wrong = () => Object.assign(new Error("Sesi perangkat tidak berlaku. Masuk ulang dengan email dan kode OTP."), { status: 401 });
+  let email: string;
+  try { email = normalizeEmail(body.nickname); } catch { throw wrong(); }
+  const secret = typeof body.password === "string" ? body.password : "";
+  if (!/^[0-9a-f]{64}$/.test(secret)) throw wrong();
+  const player = await findEmailPlayer(email);
+  if (!player) throw wrong();
+  const hash = await sha256Hex(secret);
+  const row = await requireData<any>(service.from("game_player_device_secrets").select("secret_hash,player_uuid")
+    .eq("secret_hash", hash).eq("player_uuid", player.player_uuid).maybeSingle());
+  if (!row) throw wrong();
+  await service.from("game_player_device_secrets").update({ last_used_at: new Date().toISOString() }).eq("secret_hash", hash);
+  const economy = await loadWallet(player.player_uuid);
+  return { player, result: { token: await issueSessionToken(player.player_uuid), profile: player, economy } };
+}
+
+// Ubah nama panggilan dari popup nama panggilan game (hanya pemain yang sudah masuk).
+async function setNickname(identity: Identity, body: Record<string, unknown>) {
+  const nickname = readNickname(body.nickname);
+  const taken = await requireData<any>(service.from("game_google_players").select("player_uuid")
+    .ilike("nickname", escapeLike(nickname)).neq("player_uuid", identity.player_uuid).maybeSingle());
+  if (taken) throw new Error("Nama panggilan sudah dipakai. Pilih nama lain.");
+  const row = await requireData<any>(service.from("game_google_players")
+    .update({ nickname, google_name: nickname, updated_at: new Date().toISOString() })
+    .eq("player_uuid", identity.player_uuid).select("*").single());
+  await notifyAdminDashboard(identityFromPlayer(row), "bootstrap");
+  return { profile: row };
+}
 
 async function getPlayerInbox(identity: Identity) {
   const player = await requireData<any>(service.from("game_google_players")
@@ -387,12 +581,21 @@ async function pullRewards(identity: Identity) {
     .is("claimed_at", null).order("created_at", { ascending: true }).limit(25));
   let autoClaimed = 0;
   const failed: string[] = [];
+  // v1.2.4: surat admin TIDAK lagi diklaim otomatis; pemain menekan Klaim di kotak Pesan (action claim_mail).
+  const AUTO_CLAIM_MAIL = false;
+  // v1.2.6: KHUSUS surat berisi item peralatan (Cincin/Kalung/Jubah Universal dll.) diklaim server otomatis (atomik, sekali).
+  // Alasan bug: sebelumnya item baru masuk setelah pemain membuka kotak Surat buatan dan menekan Klaim, sehingga panel
+  // "Pesan" bawaan game tetap kosong. Sekarang APK menerima klaimnya tiap ~1 detik dan menaruh item di panel Pesan game.
+  const AUTO_CLAIM_GEAR_MAIL = true;
   for (const mail of pending) {
     if (mail.expires_at && Date.parse(mail.expires_at) <= Date.now()) continue;
     const reward = isObject(mail.reward_config) ? mail.reward_config : {};
     // v1.1.2: surat berisi item peralatan (gear) juga harus diklaim, bukan hanya yang bernilai angka > 0.
     const hasGear = Array.isArray((reward as Record<string, unknown>).gear) && ((reward as Record<string, unknown>).gear as unknown[]).length > 0;
     if (!hasGear && !Object.entries(reward).some(([k, v]) => k !== "gear" && Number(v) > 0)) continue; // surat tanpa hadiah: tidak perlu klaim
+    // v1.2.6: surat tanpa item peralatan tetap manual (tombol Klaim) selama AUTO_CLAIM_MAIL=false.
+    if (!hasGear && !AUTO_CLAIM_MAIL) continue;
+    if (hasGear && !AUTO_CLAIM_GEAR_MAIL && !AUTO_CLAIM_MAIL) continue;
     try {
       await requireData<any>(service.rpc("game_google_claim_player_mail", {
         p_google_sub: identity.sub, p_mail_id: mail.mail_id,
@@ -668,6 +871,7 @@ function wbRankInfoJson(v: Record<string, any>) {
 function wbRealtimeJson(v: Record<string, any>) {
   const out: Record<string, unknown> = {
     status: wbState(v), cur_hp: wbInt(v.cur_hp, 0), boss_time: wbBossTime(v), myrank: wbInt(v.my_rank, 0),
+    matchid: wbInt(v.match_id, 0),
   };
   wbPutRankList(out, "related_rank_size", "rrank", v.related);
   wbPutRankList(out, "top_rank_size", "trank", v.top);
@@ -722,6 +926,18 @@ async function worldBossAction(identity: Identity, action: string, body: Record<
       return wbStateJson(await wbCall("game_wb_submit", { ...me, p_ticket: ticket, p_score: Math.min(score, INT32_MAX) }));
     }
     return wbStateJson(await wbCall("game_wb_view", me));
+  }
+  if (action === "wb_hit") {
+    // v1.2.3: damage langsung dari karakter. damage = jumlah sejak kiriman terakhir (0 = hanya membaca keadaan).
+    const ticket = typeof body.uvryid === "string" ? body.uvryid.trim().slice(0, 64) : "";
+    const raw = Math.floor(Number(body.damage));
+    const damage = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 2000000000) : 0;
+    if (!/^[0-9a-f]{32}$/.test(ticket)) throw Object.assign(new Error("Tiket pertarungan tidak valid."), { status: 400 });
+    const v = await wbCall("game_wb_hit", { ...me, p_ticket: ticket, p_damage: damage });
+    return {
+      status: wbState(v), cur_hp: wbInt(v.cur_hp, 0), total_hp: wbInt(v.total_hp, 1), matchid: wbInt(v.match_id, 0),
+      hit_match_id: wbInt(v.hit_match_id, 0), hit_applied: wbInt(v.hit_applied, 0), hit_ended: v.hit_ended === true,
+    };
   }
   if (action === "wb_ranks") {
     const ids = wbParseMatchIds(body.matchids);
@@ -998,11 +1214,15 @@ Deno.serve(async (request: Request) => {
     actionName = action;
 
     // Aksi tanpa sesi: daftar & masuk. Hasilnya berisi token sesi untuk permintaan berikutnya.
-    if (action === "register" || action === "login") {
-      const done = action === "register" ? await registerPlayer(body) : await loginPlayer(body);
+    if (action === "otp_request") return json({ ok: true, data: await otpRequest(body) });
+    if (action === "register") {
+      throw Object.assign(new Error("Daftar kini memakai email + kode OTP. Perbarui aplikasi DTP ke versi terbaru."), { status: 410 });
+    }
+    if (action === "login" || action === "email_verify") {
+      const done = action === "email_verify" ? await emailVerify(body) : await loginPlayer(body);
       // v1.0.9: klaim kode hadiah yang dibuat saat belum masuk dipindahkan ke akun ini (tersimpan permanen).
       const attached = await attachGuestClaims(String(done.player.player_uuid), body);
-      await notifyAdminDashboard(identityFromPlayer(done.player), action === "register" ? "complete_profile" : "bootstrap");
+      await notifyAdminDashboard(identityFromPlayer(done.player), (done.result as { is_new?: boolean }).is_new ? "complete_profile" : "bootstrap");
       return json({ ok: true, data: { ...done.result, guest_claims: attached } });
     }
     // v1.0.9: cek kesehatan server tanpa sesi. Buka lewat tombol "Test" di Supabase atau curl; harus ok:true.
@@ -1012,6 +1232,11 @@ Deno.serve(async (request: Request) => {
         const { error } = await service.from(table).select("*", { head: true, count: "exact" }).limit(1);
         checks[table] = error ? `GAGAL: ${error.message}` : "ok";
       }
+      for (const table of ["game_email_otp", "game_player_device_secrets"]) { // v1.3.0
+        const { error } = await service.from(table).select("*", { head: true, count: "exact" }).limit(1);
+        checks[table] = error ? `GAGAL: ${error.message} (jalankan SQL PATCH v1_3_0)` : "ok";
+      }
+      checks["pengirim email OTP"] = (MAIL_PROVIDER && MAIL_FROM_EMAIL) ? "ok" : "GAGAL: set BREVO_API_KEY atau RESEND_API_KEY + MAIL_FROM_EMAIL";
       const { error: colError } = await service.from("game_google_player_credentials").select("failed_attempts,locked_until").limit(1);
       checks["credentials.failed_attempts/locked_until"] = colError ? `GAGAL: ${colError.message}` : "ok";
       const { error: guestColError } = await service.from("game_reward_code_claims").select("device_id,guest,attached_at").limit(1);
@@ -1024,11 +1249,14 @@ Deno.serve(async (request: Request) => {
       checks["boss_stats.regen_per_sec/damage_factor"] = regenColError ? `GAGAL: ${regenColError.message}` : "ok";
       const { error: regenFnError } = await service.rpc("game_wb_apply_regen");
       checks["fungsi game_wb_apply_regen"] = regenFnError ? `GAGAL: ${regenFnError.message}` : "ok";
+      // v1.2.3: damage langsung Bos Dunia (SQL v1_2_3, BAGIAN 6k). Tiket kosong = hanya membaca, tidak mengubah apa pun.
+      const { error: wbHitError } = await service.rpc("game_wb_hit", { p_player: "00000000-0000-0000-0000-000000000000", p_ticket: "", p_damage: 0 });
+      checks["fungsi game_wb_hit"] = wbHitError ? `GAGAL: ${wbHitError.message}` : "ok";
       // v1.1.7: pastikan fungsi Arena ada (hanya membaca papan peringkat).
       const { error: pvError } = await service.rpc("game_arena_top", { p_limit: 1 });
       checks["fungsi game_arena_top"] = pvError ? `GAGAL: ${pvError.message}` : "ok";
       const allOk = Object.values(checks).every((v) => v === "ok");
-      return json({ ok: allOk, data: { version: "1.1.9-bos-regen+1.1.7-arena", login: "nama pengguna + kata sandi", guest_code: true, bos_dunia: "wb_*", arena: "pv_*", checks } }, allOk ? 200 : 500);
+      return json({ ok: allOk, data: { version: "1.3.0-email-otp+1.2.3-bos+1.1.7-arena", login: "email + kode OTP (akun lama: nama pengguna + kata sandi)", guest_code: true, bos_dunia: "wb_*", arena: "pv_*", checks } }, allOk ? 200 : 500);
     }
     // v1.0.9: Kode Hadiah boleh dipakai TANPA login.
     if (action === "redeem_code_guest") {
@@ -1043,6 +1271,8 @@ Deno.serve(async (request: Request) => {
 
     if (action === "bootstrap") {
       data = await bootstrap(identity);
+    } else if (action === "set_nickname") { // v1.3.0
+      data = await setNickname(identity, body);
     } else if (action === "get_state") {
       data = await requireData<any>(service.rpc("game_google_player_state", { p_google_sub: identity.sub }));
     } else if (action === "buy_meat") {

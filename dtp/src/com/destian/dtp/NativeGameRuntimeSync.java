@@ -345,7 +345,16 @@ final class NativeGameRuntimeSync {
                                     JSONObject g = gear.getJSONObject(gi);
                                     for (int u = 0; u < g.optInt("count", 0); u++) {
                                         if (seen++ < done) continue;
-                                        String gr = NativeGameRuntimeBridge.addGear(g.optInt("index"), g.optInt("quality"));
+                                        // v1.2.6: item masuk sebagai hadiah di panel "Pesan" bawaan game (tombol Klaim milik game).
+                                        // BUG lama: item dimasukkan diam-diam ke tas / menunggu tombol di kotak Surat buatan, sehingga
+                                        // panel Pesan kosong. Bila jembatan Pesan tidak tersedia di build libgame ini, jatuh ke jalur
+                                        // lama (langsung ke tas) agar item tetap sampai ke pemain. Jurnal gear_done tetap per unit.
+                                        String gr = NativeGameRuntimeBridge.addGearNotice(g.optInt("index"), g.optInt("quality"));
+                                        if (gr != null && (gr.startsWith("GAME_SYMBOL_MISSING") || gr.startsWith("NOTICE_FAULTED")
+                                                || gr.startsWith("UNSUPPORTED_RANGE"))) {
+                                            Log.w(TAG, "Jembatan Pesan gagal (" + gr + "), memakai jalur langsung ke tas");
+                                            gr = NativeGameRuntimeBridge.addGear(g.optInt("index"), g.optInt("quality"));
+                                        }
                                         prefs.edit().putString("native_mail_last_result", gr).apply();
                                         if (gr != null && gr.startsWith("OK|")) {
                                             record.put("gear_done", ++done);
@@ -538,6 +547,21 @@ final class NativeGameRuntimeSync {
             }
         }
         return null;
+    }
+
+    /** v1.2.5 (UJI): jalankan addNotice di thread GL; hasil dikirim ke callback di thread UI. */
+    static void debugAddNotice(final Activity activity, final String spec, final android.os.Handler.Callback done) {
+        final GLSurfaceView gl = findGameSurface(activity);
+        if (gl == null) { MAIN.post(new Runnable() { @Override public void run() {
+            android.os.Message msg = android.os.Message.obtain(); msg.obj = "GL_SURFACE_NOT_READY"; done.handleMessage(msg); } }); return; }
+        gl.queueEvent(new Runnable() {
+            @Override public void run() {
+                final String r = NativeGameRuntimeBridge.addNotice(spec);
+                Log.i(TAG, "addNotice(" + spec + ") -> " + r);
+                MAIN.post(new Runnable() { @Override public void run() {
+                    android.os.Message msg = android.os.Message.obtain(); msg.obj = r; done.handleMessage(msg); } });
+            }
+        });
     }
 
     private static GLSurfaceView findGameSurface(Activity activity) {

@@ -1,3 +1,6 @@
+// v1.2.3: Bos Dunia REALTIME dari admin. Aksi baru world_boss_set_hp (mode kill / full / set / percent) mengubah HP pertarungan yang sedang berjalan; pemain yang sedang bertarung menerima perubahan dalam 1-2 detik (bos di game ikut mati bila HP 0). Ganti boss = world_boss_open_now (pertarungan lama berakhir, bos di game pemain langsung mati dan layar hasil muncul). get_world_boss_admin kini mengirim total damage per pemain. Wajib jalankan SQL GABUNGAN v1_2_3.
+// v1.2.1: HERO BOS (Alchemist, Beholder, Centaur). boss_stats kini menerima per hero: hp (Darah), attack (Damage/serangan), armor. Kosong/null = nilai ASLI game. Regenerasi tetap mati dan HP tidak pernah naik. Aksi Boss Gua trigger_cave_boss_now / clear_cave_boss_override tetap ada di function tetapi tombolnya dihapus dari panel. Wajib jalankan SQL GABUNGAN v1_2_1 lebih dulu.
+// v1.2.0: Bos Dunia DIROMBAK. Pengaturan hanya: enabled, auto_mode (otomatis beholder -> centaur -> alchemist; harus mati dulu baru ganti), fixed_boss (mode manual), respawn_seconds, dan DARAH per boss (boss_stats[{boss_name, hp}], hp kosong/null = darah ASLI game). Serangan/armor/regen/pengali damage tidak bisa diubah lagi (selalu asli, HP boss tidak pernah naik). Wajib jalankan SQL GABUNGAN v1_2_0 lebih dulu.
 // v1.1.9: statistik boss + regen_per_sec + damage_factor PER BOSS; Simpan langsung berlaku ke pertarungan yang sedang berjalan (rpc game_wb_admin_apply_boss_stats). Wajib jalankan SQL GABUNGAN v1_1_9 lebih dulu.
 // v1.1.8: Bos Dunia: statistik HP/serangan/armor PER BOSS (save_world_boss_settings menerima boss_stats; get_world_boss_admin mengembalikan boss_stats). Wajib jalankan SQL GABUNGAN v1_1_8 lebih dulu.
 // v1.1.4: LOG ERROR per kategori. Aksi baru: list_error_logs, get_error_log, resolve_error_logs, delete_error_logs. Error function ini sendiri juga dicatat otomatis. Wajib jalankan SQL GABUNGAN v1_1_4 lebih dulu.
@@ -217,7 +220,7 @@ async function requireData<T = unknown>(query: PromiseLike<{ data: T | null; err
   const { data, error } = await query;
   if (error) {
     console.error("Supabase admin operation failed:", error.message);
-    throw Object.assign(new Error("Operasi database gagal. Pastikan SQL All-in-One v17 Realtime sudah dijalankan serta Edge Function game-admin v17 sudah dideploy."), { status: 500 });
+    throw Object.assign(new Error("Operasi database gagal. Pastikan SQL All-in-One v17 Realtime sudah dijalankan serta Edge Function game-admin v17 sudah dideploy."), { status: 500, dbDetail: String(error.message ?? "") });
   }
   return data as T;
 }
@@ -657,12 +660,16 @@ async function listPlayerMail() {
 }
 
 async function sendPlayerMail(adminId: string, adminName: string, body: Record<string, unknown>) {
-  const email = cleanText(body.recipient_email, 5, 254, "Email akun Google").toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Email tujuan tidak valid.");
-  const player = await requireData<any>(service.from("game_google_players")
-    .select("player_uuid,email,email_verified,nickname,player_id").eq("email", email).maybeSingle());
-  if (!player) throw new Error("Akun Google dengan email itu belum terdaftar sebagai pemain.");
-  if (!player.email_verified) throw new Error("Email pemain belum terverifikasi Google.");
+  // v1.2.4: tujuan = player_uuid (dipilih dari daftar) atau player_id (angka ID pemain). Email tidak lagi diminta.
+  const pickedUuid = typeof body.player_uuid === "string" ? body.player_uuid.trim() : "";
+  const pickedId = body.player_id === undefined || body.player_id === null ? "" : String(body.player_id).trim();
+  let q = service.from("game_google_players").select("player_uuid,email,email_verified,nickname,player_id");
+  if (pickedUuid) q = q.eq("player_uuid", uuid(pickedUuid, "Pemain"));
+  else if (/^\d{1,18}$/.test(pickedId)) q = q.eq("player_id", Number(pickedId));
+  else throw new Error("Pilih pemain tujuan (atau isi ID pemain).");
+  const player = await requireData<any>(q.maybeSingle());
+  if (!player) throw new Error("Pemain tujuan tidak ditemukan.");
+  const email = String(player.email ?? "").toLowerCase() || `pemain-${player.player_uuid}@akun.dtp.local`;
   const subject = cleanText(body.subject, 1, 100, "Judul surat");
   const message = cleanText(body.message, 1, 2000, "Isi surat");
   let rewards: Record<string, unknown> = {};
@@ -706,6 +713,14 @@ function wbIntRange(value: unknown, min: number, max: number, name: string): num
   if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} harus bilangan bulat ${min}-${max}.`);
   return n;
 }
+const WB_BOSS_ORDER = ["beholder", "centaur", "alchemist"];
+// Nilai ASLI game (unit.xml). Dipakai bila admin mengosongkan Darah/Damage/Armor sebuah hero.
+const WB_ORIG: Record<string, { hp: number; attack: number; armor: number }> = {
+  beholder: { hp: 300000, attack: 6000, armor: 1200 },
+  centaur: { hp: 400000, attack: 10000, armor: 1500 },
+  alchemist: { hp: 450000, attack: 20000, armor: 5000 },
+};
+const WB_ORIG_HP: Record<string, number> = Object.fromEntries(Object.entries(WB_ORIG).map(([k, v]) => [k, v.hp]));
 async function getWorldBossAdmin() {
   const [settings, matches, bossStats] = await Promise.all([
     requireData<any>(service.from("game_wb_settings").select("*").eq("id", 1).maybeSingle()),
@@ -717,13 +732,21 @@ async function getWorldBossAdmin() {
     console.error("game_wb_ensure_match failed:", active.error.message);
     throw Object.assign(new Error("Tabel Bos Dunia belum ada. Jalankan SQL v1.1.0 (BAGIAN 6) di Supabase."), { status: 503 });
   }
-  return { settings, matches, boss_stats: bossStats, active_match: active.data && (active.data as any).match_id ? active.data : null };
+  return { settings, matches, boss_stats: bossStats, boss_order: WB_BOSS_ORDER, boss_orig_hp: WB_ORIG_HP, boss_orig: WB_ORIG, active_match: active.data && (active.data as any).match_id ? active.data : null };
 }
 async function saveWorldBossSettings(body: Record<string, unknown>) {
   cleanText(body.reason, 4, 500, "Alasan perubahan Bos Dunia");
   const src = isObject(body.settings) ? body.settings : body;
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (src.enabled !== undefined) patch.enabled = src.enabled === true;
+  // v1.2.0: otomatis berurutan (true) atau manual satu boss (false + fixed_boss).
+  if (src.auto_mode !== undefined) patch.auto_mode = src.auto_mode === true;
+  if (src.fixed_boss !== undefined && src.fixed_boss !== null && src.fixed_boss !== "") {
+    const fb = typeof src.fixed_boss === "string" ? src.fixed_boss.trim() : "";
+    if (!WB_BOSS_ORDER.includes(fb)) throw new Error("Boss pilihan harus salah satu dari: beholder, centaur, alchemist.");
+    patch.fixed_boss = fb;
+  }
+  if (src.respawn_seconds !== undefined) patch.respawn_seconds = wbIntRange(src.respawn_seconds, 0, 3600, "Jeda boss berikutnya (detik)");
   if (src.boss_names !== undefined) {
     if (!Array.isArray(src.boss_names) || src.boss_names.length < 1 || src.boss_names.length > 10) throw new Error("Daftar nama boss harus 1-10 item.");
     patch.boss_names = src.boss_names.map((n) => {
@@ -733,9 +756,6 @@ async function saveWorldBossSettings(body: Record<string, unknown>) {
       return name;
     });
   }
-  if (src.total_hp !== undefined) patch.total_hp = wbIntRange(src.total_hp, 1, 2000000000, "HP boss");
-  if (src.attack !== undefined) patch.attack = wbIntRange(src.attack, 1, 1000000, "Serangan boss");
-  if (src.armor !== undefined) patch.armor = wbIntRange(src.armor, 0, 1000000, "Armor boss");
   if (src.battle_seconds !== undefined) patch.battle_seconds = wbIntRange(src.battle_seconds, 60, 86400, "Durasi pertarungan (detik)");
   if (src.interval_seconds !== undefined) patch.interval_seconds = wbIntRange(src.interval_seconds, 60, 604800, "Jarak antar pertarungan (detik)");
   if (src.anchor_at !== undefined) {
@@ -744,11 +764,6 @@ async function saveWorldBossSettings(body: Record<string, unknown>) {
     patch.anchor_at = new Date(t).toISOString();
   }
   if (src.rt_interval_seconds !== undefined) patch.rt_interval_seconds = wbIntRange(src.rt_interval_seconds, 1, 120, "Interval data langsung (detik)");
-  if (src.damage_factor !== undefined) {
-    const f = Number(src.damage_factor);
-    if (!(f > 0 && f <= 1000)) throw new Error("Faktor kerusakan harus > 0 dan <= 1000.");
-    patch.damage_factor = f;
-  }
   if (src.max_score_per_submit !== undefined) patch.max_score_per_submit = wbIntRange(src.max_score_per_submit, 1, 2000000000, "Skor maksimum per pertarungan");
   if (src.lastblood_type !== undefined) patch.lastblood_type = wbIntRange(src.lastblood_type, 1, 4, "Tipe hadiah Last Blood");
   if (src.lastblood_count !== undefined) patch.lastblood_count = wbIntRange(src.lastblood_count, 0, 2000000000, "Jumlah hadiah Last Blood");
@@ -761,24 +776,29 @@ async function saveWorldBossSettings(body: Record<string, unknown>) {
       return { start, end, type: wbIntRange(r.type, 1, 4, "Tipe hadiah"), count: wbIntRange(r.count, 0, 2000000000, "Jumlah hadiah") };
     });
   }
-  // v1.1.8: statistik PER BOSS (HP, serangan, armor). Berlaku untuk pertarungan yang dibuka sesudahnya.
+  // v1.2.1: per hero: Darah (hp), Damage (attack), Armor. Kosong/null = nilai ASLI game. Regen selalu 0.
   if (src.boss_stats !== undefined) {
-    if (!Array.isArray(src.boss_stats) || src.boss_stats.length > 20) throw new Error("Statistik boss maksimum 20 baris.");
+    if (!Array.isArray(src.boss_stats) || src.boss_stats.length > 10) throw new Error("Daftar statistik hero maksimum 10 baris.");
+    const optInt = (raw: unknown, min: number, max: number, label: string): number | null =>
+      raw === undefined || raw === null || raw === "" ? null : wbIntRange(raw, min, max, label);
     const rows = src.boss_stats.map((r: unknown) => {
-      if (!isObject(r)) throw new Error("Baris statistik boss tidak valid.");
+      if (!isObject(r)) throw new Error("Baris statistik hero tidak valid.");
       const name = typeof r.boss_name === "string" ? r.boss_name.trim() : "";
-      if (!/^[a-z0-9_-]{1,40}$/i.test(name)) throw new Error("Nama boss hanya huruf/angka/_/-.");
+      const orig = WB_ORIG[name];
+      if (!orig) throw new Error("Hero tidak dikenal: " + name + ". Pilihan: alchemist, beholder, centaur.");
+      const hp = optInt(r.hp !== undefined ? r.hp : r.total_hp, 1, 2000000000, `Darah ${name}`);
+      const atk = optInt(r.attack, 1, 2000000000, `Damage ${name}`);
+      const arm = optInt(r.armor, 0, 2000000000, `Armor ${name}`);
       return {
         boss_name: name,
-        total_hp: wbIntRange(r.total_hp, 1, 2000000000, `HP ${name}`),
-        attack: wbIntRange(r.attack, 1, 1000000, `Serangan ${name}`),
-        armor: wbIntRange(r.armor, 0, 1000000, `Armor ${name}`),
-        regen_per_sec: r.regen_per_sec === undefined || r.regen_per_sec === "" ? 0 : wbIntRange(r.regen_per_sec, 0, 100000000, `Regenerasi HP ${name}`),
-        damage_factor: r.damage_factor === undefined || r.damage_factor === null || r.damage_factor === "" ? null : (() => {
-          const f = Number(r.damage_factor);
-          if (!(f > 0 && f <= 1000)) throw new Error(`Pengali damage ${name} harus > 0 dan <= 1000 (kosongkan untuk nilai umum).`);
-          return f;
-        })(),
+        hp_custom: hp,
+        attack_custom: atk,
+        armor_custom: arm,
+        total_hp: hp ?? orig.hp,
+        attack: atk ?? orig.attack,
+        armor: arm ?? orig.armor,
+        regen_per_sec: 0,
+        damage_factor: null,
         updated_at: new Date().toISOString(),
       };
     });
@@ -786,11 +806,11 @@ async function saveWorldBossSettings(body: Record<string, unknown>) {
   }
   // Constraint database (interval >= durasi) ikut menjaga konsistensi; pesan galat dari Postgres diteruskan apa adanya.
   const saved = await requireData<any>(service.from("game_wb_settings").update(patch).eq("id", 1).select("*").single());
-  // v1.1.9: statistik baru langsung dipakai pertarungan yang sedang berjalan (HP sisa mengikuti proporsi).
+  // v1.2.1: Darah/Damage/Armor baru langsung dipakai pertarungan yang sedang berjalan (HP sisa tidak pernah naik).
   let applied = 0;
   if (src.boss_stats !== undefined) {
     const ap = await service.rpc("game_wb_admin_apply_boss_stats");
-    if (ap.error) throw Object.assign(new Error("Statistik tersimpan, tetapi gagal diterapkan ke pertarungan berjalan. Jalankan SQL GABUNGAN v1_1_9. (" + ap.error.message + ")"), { status: 503 });
+    if (ap.error) throw Object.assign(new Error("Statistik tersimpan, tetapi gagal diterapkan ke pertarungan berjalan. Jalankan SQL GABUNGAN v1_2_1. (" + ap.error.message + ")"), { status: 503 });
     applied = Number(ap.data) || 0;
   }
   return { settings: saved, applied_matches: applied };
@@ -798,8 +818,24 @@ async function saveWorldBossSettings(body: Record<string, unknown>) {
 async function worldBossOpenNow(body: Record<string, unknown>) {
   cleanText(body.reason, 4, 500, "Alasan membuka Bos Dunia");
   const boss = typeof body.boss_name === "string" && body.boss_name.trim() ? body.boss_name.trim() : null;
-  if (boss !== null && !/^[a-z0-9_-]{1,40}$/i.test(boss)) throw new Error("Nama boss hanya huruf/angka/_/-.");
+  if (boss !== null && !WB_BOSS_ORDER.includes(boss)) throw new Error("Boss harus salah satu dari: beholder, centaur, alchemist.");
   return { match: await requireData<any>(service.rpc("game_wb_admin_open_now", { p_boss: boss })) };
+}
+// v1.2.3: ubah HP pertarungan berjalan secara realtime. mode: kill | full | set | percent.
+async function worldBossSetHp(body: Record<string, unknown>) {
+  cleanText(body.reason, 4, 500, "Alasan mengubah HP Bos Dunia");
+  const mode = typeof body.mode === "string" ? body.mode.trim() : "";
+  if (!["kill", "full", "set", "percent"].includes(mode)) throw new Error("Mode HP harus kill, full, set, atau percent.");
+  let value: number | null = null;
+  if (mode === "set" || mode === "percent") {
+    value = Number(body.value);
+    if (!Number.isFinite(value) || value < 0) throw new Error("Nilai HP harus angka 0 atau lebih.");
+    if (mode === "percent" && value > 100) throw new Error("Persen HP maksimal 100.");
+    if (mode === "set" && value > 2000000000) throw new Error("HP maksimal 2.000.000.000.");
+  }
+  const { data, error } = await service.rpc("game_wb_admin_set_hp", { p_mode: mode, p_value: value });
+  if (error) throw Object.assign(new Error(error.message.includes("game_wb_admin_set_hp") ? "Jalankan SQL GABUNGAN v1_2_3 di Supabase dulu. (" + error.message + ")" : error.message), { status: error.message.includes("game_wb_admin_set_hp") ? 503 : 400 });
+  return { match: data };
 }
 async function worldBossEndNow(body: Record<string, unknown>) {
   cleanText(body.reason, 4, 500, "Alasan mengakhiri Bos Dunia");
@@ -811,7 +847,7 @@ async function worldBossEndNow(body: Record<string, unknown>) {
 // lalu dashboard diberi broadcast agar semua tab admin menampilkan aktivitasnya seketika.
 const COMMAND_ACTIVITY_ACTIONS = new Set([
   "save_cave_boss_schedule", "trigger_cave_boss_now", "clear_cave_boss_override", "save_event_store",
-  "save_world_boss_settings", "world_boss_open_now", "world_boss_end_now",
+  "save_world_boss_settings", "world_boss_open_now", "world_boss_end_now", "world_boss_set_hp",
 ]);
 // Dua aksi ini sudah mencatat aktivitasnya sendiri; di sini hanya perlu broadcast.
 const BROADCAST_ONLY_ACTIONS = new Set(["create_reward_code", "set_reward_code_enabled", "update_reward_code", "delete_reward_code"]);
@@ -831,9 +867,14 @@ function describeAdminCommand(action: string, body: Record<string, unknown>): Re
     details.duration_minutes = Number(body.duration_minutes ?? 0);
   } else if (action === "world_boss_open_now") {
     details.boss_name = String(body.boss_name ?? "");
+  } else if (action === "world_boss_set_hp") {
+    details.mode = String(body.mode ?? "");
+    details.value = body.value === undefined || body.value === null ? "" : String(body.value);
   } else if (action === "save_world_boss_settings") {
     const src = isObject(body.settings) ? body.settings : body;
     details.kolom = Object.keys(src).filter((k) => k !== "reason" && k !== "action" && k !== "settings").slice(0, 20);
+    if (src.auto_mode !== undefined) details.mode = src.auto_mode === true ? "otomatis" : "manual: " + String(src.fixed_boss ?? "");
+    if (Array.isArray(src.boss_stats)) details.hero = (src.boss_stats as unknown[]).map((r) => isObject(r) ? `${String(r.boss_name)}: hp=${r.hp ?? r.total_hp ?? "asli"}, damage=${r.attack ?? "asli"}, armor=${r.armor ?? "asli"}` : "").filter(Boolean);
   } else if (action === "save_event_store") {
     const cfg = isObject(body.config) ? body.config : {};
     details.title = String(cfg.title ?? "").slice(0, 80);
@@ -850,9 +891,15 @@ async function deleteGooglePlayer(adminId: string, adminName: string, body: Reco
   const playerUuid = uuid(body.player_uuid, "UUID pemain");
   const confirmId = cleanText(String(body.confirm_player_id ?? ""), 1, 40, "ID pemain konfirmasi");
   const reason = cleanText(body.reason, 4, 500, "Alasan penghapusan akun");
-  const done = await requireData<any>(service.rpc("admin_delete_google_player", {
+  const { data: done, error: delError } = await service.rpc("admin_delete_google_player", {
     p_player_uuid: playerUuid, p_confirm_player_id: confirmId, p_admin_user_id: adminId, p_reason: reason,
-  }));
+  });
+  if (delError) {
+    console.error("admin_delete_google_player gagal:", delError.code, delError.message);
+    // P0001 = raise exception dari fungsi SQL (ID tidak cocok, pemain tidak ada, dst): tampilkan apa adanya.
+    if (delError.code === "P0001") throw Object.assign(new Error(delError.message), { status: 400 });
+    throw Object.assign(new Error("Hapus akun gagal di database: " + delError.message), { status: 500, dbDetail: `${delError.code ?? ""} ${delError.message}` });
+  }
   await publishRealtimeBroadcast("google-admin-dashboard", "google_player_changed", {
     player_uuid: playerUuid, resource: "player_deleted", updated_at: new Date().toISOString(),
   });
@@ -985,6 +1032,7 @@ Deno.serve(async (request: Request) => {
     else if (action === "save_world_boss_settings") result = await saveWorldBossSettings(body);
     else if (action === "world_boss_open_now") result = await worldBossOpenNow(body);
     else if (action === "world_boss_end_now") result = await worldBossEndNow(body);
+    else if (action === "world_boss_set_hp") result = await worldBossSetHp(body);
     else if (action === "list_error_logs") result = await listErrorLogs(body);
     else if (action === "get_error_log") result = await getErrorLog(body);
     else if (action === "resolve_error_logs") result = await resolveErrorLogs(body);
@@ -1010,7 +1058,7 @@ Deno.serve(async (request: Request) => {
     // v1.1.4: catat ke panel admin. Aksi baca/kelola log sendiri tidak dicatat agar tidak berputar.
     const category = error instanceof Error ? classifyAdminError(error as Error & { status?: number }) : null;
     if (category && !/_error_logs?$/.test(actionLabel)) {
-      await logAdminError(category, actionLabel || "(tanpa aksi)", message, status, String((error as Error).stack ?? "").slice(0, 4000), actorEmail);
+      await logAdminError(category, actionLabel || "(tanpa aksi)", message, status, (((error as { dbDetail?: string }).dbDetail ? "DB: " + (error as { dbDetail?: string }).dbDetail + "\n" : "") + String((error as Error).stack ?? "")).slice(0, 4000), actorEmail);
     }
     return fail(message, status >= 400 && status <= 599 ? status : 500);
   }

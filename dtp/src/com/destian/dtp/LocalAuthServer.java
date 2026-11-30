@@ -43,7 +43,7 @@ import java.util.regex.Pattern;
  * disimpan oleh kelas ini; hanya token sesi (PlayerBackend) dan data tampilan (nama panggilan, avatar, wilayah).
  *
  * Kode status (pasti dari disassembly NetworkManager::onLogInHttpResponse / onSignupHttpResponse):
- *   Masuk : status >= 0 sukses (nilainya = id akun) | -1 akun tidak ada | -2 kata sandi salah | negatif lain = galat jaringan.
+ *   Masuk : status >= 0 sukses (nilainya = id akun) | -1 akun tidak ada | -2 kata sandi salah/akun lama ditolak | negatif lain = galat jaringan.
  *   Daftar: status > 0 sukses (id akun) | 0 nama sudah dipakai | negatif = galat jaringan.
  */
 public final class LocalAuthServer {
@@ -59,6 +59,55 @@ public final class LocalAuthServer {
     private static LocalAuthServer instance;
     /** Ringkasan (nama+kata sandi) yang sudah terbukti benar di server selama proses ini; hanya di memori. */
     private static volatile String verifiedDigest = "";
+
+    /** v1.3.0: akun email yang baru lolos OTP di dialog Android; diterima game pada ketukan Masuk/Daftar berikutnya. */
+    private static final class VerifiedEmail {
+        final String name; final int uid; final long at = System.currentTimeMillis();
+        VerifiedEmail(String name, int uid) { this.name = name; this.uid = uid; }
+    }
+    private static volatile VerifiedEmail pendingEmail;
+    private static volatile VerifiedEmail lastAcceptedEmail;
+    private static final long PENDING_TTL_MS = 10 * 60 * 1000L;
+    private static final long REPLAY_TTL_MS = 2 * 60 * 1000L;
+
+    /** Dipanggil EmailOtpDialog setelah OTP terverifikasi (result = balasan email_verify). */
+    static void onEmailVerified(JSONObject result) {
+        JSONObject profile = result == null ? null : result.optJSONObject("profile");
+        String name = profile == null ? "" : profile.optString("nickname", "");
+        if (name.isEmpty()) return;
+        pendingEmail = new VerifiedEmail(name, uidOf(profile, name));
+    }
+
+    /** v1.3.0: balas profil akun email yang sudah masuk di perangkat bila nama yang dikirim game sama (atau kosong). */
+    private JSONObject restoreEmailSession(String user) {
+        PlayerBackend backend = new PlayerBackend(context);
+        if (!backend.hasAccount() || !backend.isEmailAccount()) return null;
+        String saved = backend.getSavedAccountName();
+        if (saved.isEmpty() || !(user.isEmpty() || user.equalsIgnoreCase(saved))) return null;
+        SharedPreferences prefs = context.getSharedPreferences(PROFILE_PREFS, Context.MODE_PRIVATE);
+        int uid = prefs.getInt("uid." + saved.toLowerCase(Locale.ROOT), 0);
+        if (uid <= 0) uid = uidFromName(saved);
+        GameOnlineOverlay.refreshAccountChip();
+        return profileJson(saved, uid);
+    }
+
+    private JSONObject acceptVerifiedEmail() {
+        VerifiedEmail p = pendingEmail;
+        long now = System.currentTimeMillis();
+        if (p != null && now - p.at <= PENDING_TTL_MS) {
+            pendingEmail = null;
+            lastAcceptedEmail = p;
+        } else {
+            pendingEmail = null;
+            p = lastAcceptedEmail; // ketukan ganda dari game: jawab sama selama 2 menit
+            if (p == null || now - p.at > REPLAY_TTL_MS || !new PlayerBackend(context).hasAccount()) return null;
+        }
+        context.getSharedPreferences(PROFILE_PREFS, Context.MODE_PRIVATE).edit()
+                .putInt("uid." + p.name.toLowerCase(Locale.ROOT), p.uid).apply();
+        verifiedDigest = "";
+        GameOnlineOverlay.refreshAccountChip();
+        return profileJson(p.name, p.uid);
+    }
 
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -371,6 +420,8 @@ public final class LocalAuthServer {
                 params.put("score", parseInt(q.get("score"), -1));
                 params.put("ibd", parseInt(q.get("ibd"), 0));
                 params.put("uvryid", trim(q.get("uvryid")));
+                // v1.2.3: game mengirim hasil (tiket terisi) = pertarungan selesai -> kirim sisa damage langsung dulu.
+                if (!trim(q.get("uvryid")).isEmpty()) WorldBossLive.finish();
             } else if ("wb_ranks".equals(action)) {
                 params.put("matchids", trim(q.get("matchIds")));
             }
@@ -387,6 +438,10 @@ public final class LocalAuthServer {
             if (attempt > 0 && System.currentTimeMillis() - began > 6000L) break;
             try {
                 JSONObject result = callWorldBoss(action, params);
+                // v1.2.3: tiket pertarungan baru (status 1 = berlangsung) -> mulai hitung damage langsung dari karakter.
+                if ("wb_start".equals(action) && result != null && result.optInt("status", 0) == 1) {
+                    WorldBossLive.arm(result.optString("uvryid", ""));
+                }
                 // Jangan pernah meneruskan balasan kosong: game menganggap {} sebagai respons rusak tanpa callback galat jelas.
                 if (result == null || result.length() == 0) return readOnly ? worldBossFallback(action) : WB_ERROR_BODY;
                 if ("wb_realtime".equals(action) || "wb_state".equals(action)) wbClampHp(result);
@@ -634,7 +689,7 @@ public final class LocalAuthServer {
         if (!ok) {
             if (!backend.hasAccount()) {
                 // v1.1.8: tanpa kata sandi tersimpan -> minta kata sandi lewat dialog (sekali), bukan hanya toast.
-                toast("Akun belum tersambung. Masukkan kata sandi pada dialog.");
+                toast("Akun belum tersambung. Masuk lagi dengan email dan kode OTP.");
                 GameOnlineOverlay.promptReconnect();
             } else {
                 toast("Server tidak terjangkau. Periksa internet lalu coba lagi.");
@@ -652,32 +707,36 @@ public final class LocalAuthServer {
     }
 
     private JSONObject login(Map<String, String> q) {
+        JSONObject verified = acceptVerifiedEmail(); // v1.3.0: email + OTP sudah lolos di dialog Android
+        if (verified != null) return verified;
         String user = trim(q.get("username"));
         String pass = q.get("password") == null ? "" : q.get("password");
+        // v1.3.0: akun email yang sesinya masih ada di perangkat (token atau rahasia perangkat) dianggap sudah masuk,
+        // jadi game yang mengirim ulang nama akun tersimpan saat dibuka tidak memunculkan dialog email berulang.
+        JSONObject restored = restoreEmailSession(user);
+        if (restored != null) return restored;
         try {
+            // Akun lama (Nama Pengguna + Kata Sandi) tetap bisa masuk lewat dialog bawaan game.
             JSONObject result = callBackend(true, user, pass);
             return accepted(user, pass, result);
         } catch (IOException e) {
             int code = httpCode(e);
-            if (code == 401) return status(-2, null); // pesan server sama untuk nama salah / kata sandi salah
             if (code == 429) return status(-2, httpDetail(e));
             if (code == 0) return status(NETWORK_ERROR, null);
+            if (code == 401 || code == 400) {
+                GameOnlineOverlay.showEmailLogin("Masuk kini memakai email + kode OTP. Akun lama? ketuk tombol di bawah.");
+                return status(NETWORK_ERROR, "Masuk memakai Email + kode OTP. Dialog email dibuka.");
+            }
             return status(NETWORK_ERROR, httpDetail(e));
         }
     }
 
     private JSONObject signup(Map<String, String> q) {
-        String user = trim(q.get("username"));
-        String pass = q.get("password") == null ? "" : q.get("password");
-        try {
-            JSONObject result = callBackend(false, user, pass);
-            return accepted(user, pass, result);
-        } catch (IOException e) {
-            String detail = httpDetail(e);
-            if (detail.toLowerCase(Locale.ROOT).contains("sudah dipakai")) return status(0, null); // toast_accountDuplicate
-            if (httpCode(e) == 0) return status(NETWORK_ERROR, null);
-            return status(NETWORK_ERROR, detail);
-        }
+        JSONObject verified = acceptVerifiedEmail(); // v1.3.0
+        if (verified != null) return verified;
+        // Daftar akun baru = email + OTP (kolom Nama Pengguna game hanya menerima huruf/angka, jadi email diketik di dialog Android).
+        GameOnlineOverlay.showEmailLogin("Daftar dengan email. Kami kirim kode 6 digit ke emailmu.");
+        return status(NETWORK_ERROR, "Daftar memakai Email + kode OTP. Dialog email dibuka.");
     }
 
     /** modify.php: nama panggilan / avatar / wilayah (dan, di game, ubah kata sandi). */
@@ -688,10 +747,12 @@ public final class LocalAuthServer {
         // v1.0.9: dialog nama panggilan/avatar kadang mengirim permintaan tanpa nama pengguna atau tanpa kata sandi.
         // Selama sesi akun ini masih sah di perangkat, pakai nama akun yang tersimpan dan jangan menolak.
         String saved = backend.getSavedAccountName();
+        // v1.3.0: akun email tidak memakai kata sandi; nama/sandi di dialog game hanyalah isian bebas.
+        boolean emailAccount = backend.hasAccount() && backend.isEmailAccount();
         boolean sameSession = backend.hasAccount() && !saved.isEmpty()
-                && (user.isEmpty() || user.equalsIgnoreCase(saved));
+                && (emailAccount || user.isEmpty() || user.equalsIgnoreCase(saved));
         if (sameSession) user = saved;
-        boolean needVerify = !(sameSession && (pass.isEmpty() || digest(user, pass).equals(verifiedDigest)));
+        boolean needVerify = !(sameSession && (emailAccount || pass.isEmpty() || digest(user, pass).equals(verifiedDigest)));
         if (needVerify) {
             try {
                 accepted(user, pass, callBackend(true, user, pass));
@@ -714,6 +775,16 @@ public final class LocalAuthServer {
         if (!region.isEmpty()) edit.putString("region." + key, region);
         if (image > 0) edit.putInt("image." + key, image);
         edit.apply();
+        if (emailAccount && !nick.isEmpty() && !nick.equalsIgnoreCase(saved)) {
+            // v1.3.0: nama panggilan dari popup game ikut ke server (admin melihat nama yang sama). Gagal = tetap tersimpan lokal.
+            final String wanted = nick;
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    try { new PlayerBackend(context).setNickname(wanted); }
+                    catch (IOException e) { toast(EmailOtpDialog.clean(e)); }
+                }
+            }, "kic-set-nickname").start();
+        }
         return profileJson(user, prefs.getInt("uid." + key, uidFromName(user)));
     }
 

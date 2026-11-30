@@ -35,6 +35,7 @@ import java.util.Locale;
 public final class GameOnlineOverlay {
     private static final String TAG_ACCOUNT_BUTTON = "com.destian.dtp.GAME_ACCOUNT_BUTTON";
     private static final String TAG_MAIL_BUTTON = "com.destian.dtp.GAME_MAIL_BUTTON";
+    private static final String TAG_MAILBOX_CHIP = "com.destian.dtp.GAME_MAILBOX_CHIP";
     private static final String TAG_CAVE_BOSS_STATUS = "com.destian.dtp.CAVE_BOSS_STATUS";
     private static final String TAG_EVENT_STORE_BUTTON = "com.destian.dtp.EVENT_STORE_BUTTON";
     private static final String TAG_HOTSPOTS = "com.destian.dtp.GAME_HOTSPOTS";
@@ -56,6 +57,7 @@ public final class GameOnlineOverlay {
             // v1.0.8: dialog Masuk/Daftar BAWAAN game dipakai penuh (tersambung lewat LocalAuthServer);
             // tidak ada lagi area sentuh yang menimpa avatar/LOGIN. Setelah masuk muncul tombol Akun.
             addAccountChip(activity, root);
+            addMailboxChip(activity, root);
             AccountSession.showPendingHint(activity);
 
             Button eventButton = (Button) root.findViewWithTag(TAG_EVENT_STORE_BUTTON);
@@ -263,6 +265,55 @@ public final class GameOnlineOverlay {
         } catch (Throwable ignored) { }
     }
 
+    /** v1.2.4: tombol Surat (hanya saat sudah masuk) di sebelah chip Akun; membuka kotak Pesan dengan tombol Klaim. */
+    private static void addMailboxChip(final Activity activity, FrameLayout root) {
+        try {
+            View existing = root.findViewWithTag(TAG_MAILBOX_CHIP);
+            if (!AccountSession.hasAnyAccount(activity)) {
+                if (existing != null) root.removeView(existing);
+                return;
+            }
+            if (existing instanceof Button) { existing.bringToFront(); MailBoxDialog.refreshBadge(activity, (Button) existing); return; }
+            Button chip = new Button(activity);
+            chip.setTag(TAG_MAILBOX_CHIP);
+            chip.setText("Surat");
+            chip.setTextSize(11f);
+            chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            chip.setAllCaps(false);
+            chip.setTextColor(Color.WHITE);
+            chip.setPadding(dp(activity, 10), 0, dp(activity, 10), 0);
+            chip.setBackground(buttonBackground());
+            chip.setAlpha(0.92f);
+            chip.setContentDescription("Buka kotak surat");
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View view) { MailBoxDialog.open(activity); }
+            });
+            chip.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override public boolean onLongClick(View view) { MailBoxDialog.openNoticeTest(activity); return true; }
+            });
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, dp(activity, 30), Gravity.TOP | Gravity.LEFT);
+            params.topMargin = dp(activity, 146);
+            params.leftMargin = dp(activity, 112);
+            root.addView(chip, params);
+            chip.bringToFront();
+            MailBoxDialog.refreshBadge(activity, chip);
+        } catch (Throwable ignored) { }
+    }
+
+    /** Dipanggil berkala (DtpApp) agar angka surat belum diklaim di chip tetap terbaru. */
+    public static void refreshMailboxChip(final Activity activity) {
+        if (activity == null || activity.isFinishing()) return;
+        activity.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    View content = activity.findViewById(android.R.id.content);
+                    if (content instanceof FrameLayout) addMailboxChip(activity, (FrameLayout) content);
+                } catch (Throwable ignored) { }
+            }
+        });
+    }
+
     /** Dipanggil LocalAuthServer setelah Masuk/Daftar berhasil (thread mana pun). */
     public static void refreshAccountChip() {
         WeakReference<Activity> ref = activeActivity;
@@ -272,7 +323,7 @@ public final class GameOnlineOverlay {
             @Override public void run() {
                 try {
                     View content = activity.findViewById(android.R.id.content);
-                    if (content instanceof FrameLayout) addAccountChip(activity, (FrameLayout) content);
+                    if (content instanceof FrameLayout) { addAccountChip(activity, (FrameLayout) content); addMailboxChip(activity, (FrameLayout) content); }
                 } catch (Throwable ignored) { }
             }
         });
@@ -285,7 +336,23 @@ public final class GameOnlineOverlay {
      * Tombol Sinkronkan / Mulai Bos memanggil ini: dialog meminta kata sandi SEKALI, login ke server, lalu kata sandi
      * disimpan terenkripsi (CredentialVault) sehingga seterusnya tersambung otomatis.
      */
+    /** v1.3.0: sesi akun habis / belum masuk -> dialog Email + OTP (akun lama lewat tombol "Punya akun lama"). */
     public static void promptReconnect() {
+        showEmailLogin("Masuk lagi dengan email dan kode OTP.");
+    }
+
+    /** v1.3.0: buka dialog Masuk/Daftar dengan Email + OTP di atas game. */
+    public static void showEmailLogin(String intro) {
+        WeakReference<Activity> ref = activeActivity;
+        final Activity activity = ref == null ? null : ref.get();
+        if (activity == null) return;
+        EmailOtpDialog.show(activity, intro, new Runnable() {
+            @Override public void run() { promptReconnectLegacy(); }
+        });
+    }
+
+    /** v1.1.8 (akun lama): dialog nama pengguna + kata sandi. */
+    public static void promptReconnectLegacy() {
         WeakReference<Activity> ref = activeActivity;
         final Activity activity = ref == null ? null : ref.get();
         if (activity == null || reconnectShowing) return;

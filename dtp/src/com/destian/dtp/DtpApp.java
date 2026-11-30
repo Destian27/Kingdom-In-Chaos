@@ -71,7 +71,10 @@ public class DtpApp extends Application implements Application.ActivityLifecycle
             if (foregroundActivity == active) {
                 NativeGameRuntimeSync.syncGoogleWallet(active);
                 // v17.14.20: hadiah admin masuk otomatis tanpa layar Surat; v17.14.21: tiap 10 detik.
-                if ((++rewardPullTick % 10) == 0) NativeGameRuntimeSync.reconcileClaimedMail(active);
+                // v1.2.4: tiap 1 detik (angka surat di chip + penarikan klaim).
+                rewardPullTick++;
+                NativeGameRuntimeSync.reconcileClaimedMail(active);
+                GameOnlineOverlay.refreshMailboxChip(active);
             }
             // v1.1.3: saldo native dibaca tiap 1 detik (murah, lokal) dan LANGSUNG dikirim begitu berubah
             // (mis. beli senjata 60 Koin). Bila tidak berubah, hanya detak jantung tiap 10 detik.

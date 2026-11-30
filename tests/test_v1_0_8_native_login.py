@@ -28,7 +28,8 @@ def LocalPort():
 
 def test_server_status_codes_match_native():
     srv = read(SRC + "LocalAuthServer.java")
-    assert "status(-2" in srv and "status(0, null)" in srv and "NETWORK_ERROR = -9" in srv
+    # v1.3.0: Daftar memakai email + OTP (dialog Android), jadi status(0, null) "akun dobel" tidak dipakai lagi.
+    assert "status(-2" in srv and "NETWORK_ERROR = -9" in srv
 
 
 def test_switch_and_logout():

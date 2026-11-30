@@ -5,6 +5,7 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -405,6 +406,207 @@ void* loadGameLibrary() {
 
 } // namespace
 
+// ---------------------------------------------------------------------------------------------
+// v1.2.3: BOS DUNIA - DAMAGE LANGSUNG DARI KARAKTER (bukan dari skor).
+//
+// Temuan dari bongkaran libgame.so:
+//  * Skor Bos Dunia di layar/pengiriman akhir = hasil hitung "damage score" (getDamageMonsterCount), BUKAN damage per
+//    pukulan. Server lama hanya mengurangi HP bos dengan skor itu saat pertarungan SELESAI.
+//  * Unit::reduceHP(float damage, DamageType, Unit* attacker) mengurangi HP target lalu memanggil
+//    GameManager::handleReduceHp(faction, &target->name, damage). Nama target ada di Unit + 0xE4 dan damage yang dikirim
+//    adalah damage akhir yang benar-benar mengurangi HP.
+//
+// Hook di sini:
+//  1) handleReduceHp : bila target = bos dunia (nama memuat salah satu kunci), damage dijumlahkan ke penghitung.
+//     Java membaca penghitung tiap ~1 detik lalu mengirimnya ke server (aksi wb_hit) -> HP bos turun SEKETIKA.
+//  2) reduceHP       : bila server menyatakan HP bos 0 / pertarungan diganti admin, pukulan berikutnya ke bos diganti
+//     damage sangat besar sehingga bos MATI lewat jalur kematian normal game (animasi + hasil pertarungan).
+// Kedua hook memakai trampoline 8 byte; prolog fungsi DIPERIKSA dulu (harus sama persis dengan hasil bongkaran), bila beda
+// hook dibatalkan dan game berjalan normal.
+// ---------------------------------------------------------------------------------------------
+namespace {
+using ReduceHpFn = uint32_t (*)(void*, uint32_t, int, void*);
+using HandleReduceHpFn = void (*)(void*, int, const void*, uint32_t);
+
+constexpr uintptr_t kUnitNameOffset = 0xE4;     // Unit::name (std::string COW) -- dari Unit::reduceHP
+constexpr size_t kWbMaxKeys = 4;
+constexpr size_t kWbKeyLen = 24;
+
+ReduceHpFn g_origReduceHp = nullptr;
+HandleReduceHpFn g_origHandleReduceHp = nullptr;
+void* g_reduceHpTrampoline = nullptr;
+void* g_handleReduceHpTrampoline = nullptr;
+bool g_wbHooksInstalled = false;
+
+volatile int g_wbArmed = 0;
+volatile int g_wbKill = 0;
+volatile int g_wbInKill = 0;
+volatile uint32_t g_wbDamage = 0;
+void* volatile g_wbBossUnit = nullptr;
+volatile uint32_t g_wbHitCalls = 0;
+volatile uint32_t g_wbMatchedCalls = 0;
+uint32_t g_wbHugeBits = 0;
+char g_wbKeys[kWbMaxKeys][kWbKeyLen];
+volatile int g_wbKeyCount = 0;
+char g_wbLastName[48];
+
+// Cocok bila salah satu kunci (huruf kecil) menjadi bagian dari nama unit (tanpa membedakan huruf besar/kecil).
+bool wbNameMatches(const char* raw) {
+    if (!raw) return false;
+    char name[48];
+    size_t n = 0;
+    for (; n < sizeof(name) - 1 && raw[n] != '\0'; ++n) {
+        char c = raw[n];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        name[n] = c;
+    }
+    name[n] = '\0';
+    if (g_wbLastName[0] == '\0' || strncmp(g_wbLastName, name, sizeof(g_wbLastName) - 1) != 0) {
+        strncpy(g_wbLastName, name, sizeof(g_wbLastName) - 1);
+        g_wbLastName[sizeof(g_wbLastName) - 1] = '\0';
+    }
+    const int count = g_wbKeyCount;
+    for (int i = 0; i < count && i < static_cast<int>(kWbMaxKeys); ++i) {
+        if (g_wbKeys[i][0] != '\0' && strstr(name, g_wbKeys[i]) != nullptr) return true;
+    }
+    return false;
+}
+
+void dtpHandleReduceHpHook(void* manager, int faction, const void* nameObject, uint32_t damageBits) {
+    if (g_origHandleReduceHp) g_origHandleReduceHp(manager, faction, nameObject, damageBits);
+    if (!g_wbArmed || !nameObject) return;
+    __atomic_fetch_add(&g_wbHitCalls, 1U, __ATOMIC_RELAXED);
+    const char* text = *reinterpret_cast<const char* const*>(nameObject);  // std::string (COW): penunjuk karakter
+    if (!wbNameMatches(text)) return;
+    __atomic_fetch_add(&g_wbMatchedCalls, 1U, __ATOMIC_RELAXED);
+    g_wbBossUnit = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(nameObject) - kUnitNameOffset);
+    if (g_wbInKill) return;  // damage pembunuh buatan tidak dihitung
+    float damage = 0.0f;
+    memcpy(&damage, &damageBits, sizeof(damage));
+    if (!(damage > 0.0f)) return;
+    const uint32_t add = damage > 2.0e9f ? 2000000000U : static_cast<uint32_t>(damage);
+    __atomic_fetch_add(&g_wbDamage, add, __ATOMIC_RELAXED);
+}
+
+uint32_t dtpReduceHpHook(void* self, uint32_t damageBits, int type, void* attacker) {
+    if (g_wbArmed && g_wbKill && self != nullptr && self == g_wbBossUnit) {
+        g_wbInKill = 1;
+        const uint32_t out = g_origReduceHp(self, g_wbHugeBits, type, attacker);
+        g_wbInKill = 0;
+        return out;
+    }
+    return g_origReduceHp(self, damageBits, type, attacker);
+}
+
+// Prolog Thumb yang diharapkan (hasil bongkaran): semua instruksi tidak bergantung PC, aman disalin ke trampoline.
+bool wbPrologMatches(void* function, const uint16_t* expected, size_t halfwords) {
+    if (!function) return false;
+    const uint16_t* code = reinterpret_cast<const uint16_t*>(reinterpret_cast<uintptr_t>(function) & ~1U);
+    for (size_t i = 0; i < halfwords; ++i) {
+        if (code[i] != expected[i]) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_installWorldBossHooksNative(JNIEnv* env, jclass) {
+    if (g_wbHooksInstalled) return result(env, "OK|wb_hooks_already_installed");
+    void* game = loadGameLibrary();
+    if (!game) return result(env, "GAME_LIBRARY_NOT_LOADED");
+    void* reduceHp = symbol(game, "_ZN4Unit8reduceHPEf10DamageTypePS_");
+    void* handleHp = symbol(game, "_ZN11GameManager14handleReduceHpE11UnitFactionRKSsf");
+    if (!reduceHp || !handleHp) return result(env, "WB_SYMBOL_MISSING|world_boss_live_damage_off");
+    static const uint16_t kReduceProlog[4] = {0xB5F0, 0x4657, 0x464E, 0x4645};  // push {r4-r7,lr}; mov r7,r10; mov r6,r9; mov r5,r8
+    static const uint16_t kHandleProlog[4] = {0xB5F8, 0x1C0C, 0x1C16, 0x1C1F};  // push {r3-r7,lr}; mov r4,r1; mov r6,r2; mov r7,r3
+    if (!wbPrologMatches(reduceHp, kReduceProlog, 4) || !wbPrologMatches(handleHp, kHandleProlog, 4)) {
+        return result(env, "WB_PROLOG_MISMATCH|libgame_berbeda_hook_dibatalkan");
+    }
+    const float huge = 1.0e12f;
+    memcpy(&g_wbHugeBits, &huge, sizeof(huge));
+    g_reduceHpTrampoline = makeThumbTrampoline(reduceHp, 8);
+    g_handleReduceHpTrampoline = makeThumbTrampoline(handleHp, 8);
+    if (!g_reduceHpTrampoline || !g_handleReduceHpTrampoline) return result(env, "WB_TRAMPOLINE_FAILED");
+    g_origReduceHp = reinterpret_cast<ReduceHpFn>(g_reduceHpTrampoline);
+    g_origHandleReduceHp = reinterpret_cast<HandleReduceHpFn>(g_handleReduceHpTrampoline);
+    // Hook damage dipasang lebih dulu; hook pembunuh sesudahnya. Bila yang kedua gagal, hanya fitur "mati seketika" yang hilang.
+    if (!patchThumbJump(handleHp, reinterpret_cast<void*>(&dtpHandleReduceHpHook))) return result(env, "WB_HOOK_DAMAGE_FAILED");
+    if (!patchThumbJump(reduceHp, reinterpret_cast<void*>(&dtpReduceHpHook))) {
+        g_wbHooksInstalled = true;
+        return result(env, "OK|wb_damage_hook_only");
+    }
+    g_wbHooksInstalled = true;
+    return result(env, "OK|wb_damage_and_kill_hooks");
+}
+
+// keys: nama boss dipisah koma (huruf kecil), mis. "alchemist,beholder,centaur". Mengosongkan penghitung dan tanda mati.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_wbArmNative(JNIEnv* env, jclass, jstring keys) {
+    if (!g_wbHooksInstalled || !keys) return JNI_FALSE;
+    const char* raw = env->GetStringUTFChars(keys, nullptr);
+    if (!raw) return JNI_FALSE;
+    g_wbArmed = 0;
+    g_wbKill = 0;
+    g_wbKeyCount = 0;
+    memset(g_wbKeys, 0, sizeof(g_wbKeys));
+    int count = 0;
+    size_t len = 0;
+    for (size_t i = 0;; ++i) {
+        const char c = raw[i];
+        if (c == ',' || c == '\0') {
+            if (len > 0 && count < static_cast<int>(kWbMaxKeys)) { g_wbKeys[count][len] = '\0'; ++count; }
+            len = 0;
+            if (c == '\0') break;
+            continue;
+        }
+        if (count >= static_cast<int>(kWbMaxKeys)) continue;
+        char lower = c;
+        if (lower >= 'A' && lower <= 'Z') lower = static_cast<char>(lower - 'A' + 'a');
+        const bool ok = (lower >= 'a' && lower <= 'z') || (lower >= '0' && lower <= '9') || lower == '_' || lower == '-';
+        if (ok && len < kWbKeyLen - 1) g_wbKeys[count][len++] = lower;
+    }
+    env->ReleaseStringUTFChars(keys, raw);
+    if (count <= 0) return JNI_FALSE;
+    g_wbKeyCount = count;
+    g_wbDamage = 0;
+    g_wbBossUnit = nullptr;
+    g_wbInKill = 0;
+    g_wbHitCalls = 0;
+    g_wbMatchedCalls = 0;
+    g_wbLastName[0] = '\0';
+    g_wbArmed = 1;
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_wbDisarmNative(JNIEnv*, jclass) {
+    g_wbArmed = 0;
+    g_wbKill = 0;
+    g_wbBossUnit = nullptr;
+}
+
+// Mengambil damage yang terkumpul sejak panggilan terakhir (dan mengosongkannya).
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_wbTakeDamageNative(JNIEnv*, jclass) {
+    return static_cast<jlong>(__atomic_exchange_n(&g_wbDamage, 0U, __ATOMIC_RELAXED));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_wbSetKillNative(JNIEnv*, jclass, jboolean kill) {
+    g_wbKill = kill ? 1 : 0;
+}
+
+// Ringkasan untuk log/diagnosa: apakah hook menangkap pukulan dan nama unit terakhir yang dilihat.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_wbStatusNative(JNIEnv* env, jclass) {
+    char buffer[160];
+    snprintf(buffer, sizeof(buffer), "hooks=%d armed=%d kill=%d boss=%d calls=%u matched=%u last=%s",
+             g_wbHooksInstalled ? 1 : 0, g_wbArmed, g_wbKill, g_wbBossUnit ? 1 : 0,
+             static_cast<unsigned>(g_wbHitCalls), static_cast<unsigned>(g_wbMatchedCalls), g_wbLastName);
+    return result(env, buffer);
+}
+
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     g_vm = vm;
     JNIEnv* env = nullptr;
@@ -755,5 +957,160 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNative(
     if (!job.added) return result(env, "BAG_FULL|gear_not_added");
     char text[96];
     snprintf(text, sizeof(text), "OK|gear=%d;q=%d", index, quality);
+    return result(env, text);
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// v1.2.5 (UJI): masukkan satu entri ke panel "Pesan" bawaan game (UINoticesLayer / NoticesManager).
+// Hasil bedah libgame.so (armeabi-v7a):
+//   NoticesManager::addNotices(const NoticesInfo&) menyimpan entri terenkripsi (dhPrefs) lalu panel Pesan
+//   menampilkannya dengan tombol Klaim bawaan game (UINoticesLayer::onClaim -> ClaimUserBonus).
+//   NoticesInfo (28 byte) = { int +0 (0); int tipe (+4); int a (+8); int b (+12); vector<int> (+16,+20,+24) }
+//   Serialisasi game: "%d,%d,%d" lalu ",%d" per elemen vector  ->  "tipe,a,b,v0,v1,...".
+//   Hadiah Surat dunia-bos memakai tipe 4 dengan a,b dari UserBonusInfo. Arti angka lain BELUM diketahui:
+//   dipakai lewat dialog uji (tekan lama tombol Surat) untuk memetakan jenis hadiah.
+// Dipanggil di thread GL, dibungkus runGuarded.
+// ---------------------------------------------------------------------------------------------
+namespace {
+struct NoticeRaw { int seq; int type; int a; int b; int* vb; int* ve; int* vc; };
+using GetNoticesManagerFn = void* (*)();
+using AddNoticesFn = void (*)(void* self, const NoticeRaw* info);
+struct AddNoticeJob { AddNoticesFn add; void* mgr; NoticeRaw info; };
+void addNoticeBody(void* arg) {
+    AddNoticeJob* job = static_cast<AddNoticeJob*>(arg);
+    job->add(job->mgr, &job->info);
+}
+}  // namespace
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_addNoticeNative(JNIEnv* env, jclass, jstring spec) {
+    if (!spec) return result(env, "UNSUPPORTED_RANGE|spec_null");
+    const char* raw = env->GetStringUTFChars(spec, nullptr);
+    if (!raw) return result(env, "UNSUPPORTED_RANGE|spec_unreadable");
+    int values[20];
+    int count = 0;
+    bool bad = false;
+    const char* p = raw;
+    while (*p && count < 20) {
+        char* end = nullptr;
+        long v = strtol(p, &end, 10);
+        if (end == p) { bad = true; break; }
+        values[count++] = static_cast<int>(v);
+        p = end;
+        if (*p == ',') ++p; else break;
+    }
+    if (*p && !bad && count >= 20) bad = true;
+    env->ReleaseStringUTFChars(spec, raw);
+    if (bad || count < 3) return result(env, "UNSUPPORTED_RANGE|format_tipe,a,b[,v...]");
+    void* game = loadGameLibrary();
+    if (!game) return result(env, "GAME_LIBRARY_NOT_LOADED");
+    GetNoticesManagerFn getMgr = reinterpret_cast<GetNoticesManagerFn>(symbol(game, "_ZN14NoticesManager11getInstanceEv"));
+    AddNoticesFn add = reinterpret_cast<AddNoticesFn>(symbol(game, "_ZN14NoticesManager10addNoticesERK11NoticesInfo"));
+    if (!getMgr || !add) return result(env, "GAME_SYMBOL_MISSING|notices_bridge_unavailable");
+    AddNoticeJob job{};
+    job.mgr = getMgr();
+    if (!job.mgr) return result(env, "GAME_STATE_NOT_READY|notices_manager_null");
+    job.add = add;
+    int extra = count - 3;
+    int* storage = nullptr;
+    if (extra > 0) {
+        storage = static_cast<int*>(malloc(sizeof(int) * extra));
+        if (!storage) return result(env, "OUT_OF_MEMORY|notice_vector");
+        for (int i = 0; i < extra; ++i) storage[i] = values[3 + i];
+    }
+    job.info.seq = 0;
+    job.info.type = values[0];
+    job.info.a = values[1];
+    job.info.b = values[2];
+    job.info.vb = storage;
+    job.info.ve = storage ? storage + extra : nullptr;
+    job.info.vc = job.info.ve;
+    bool ok = runGuarded(addNoticeBody, &job);
+    if (storage) free(storage);
+    if (!ok) return result(env, "NOTICE_FAULTED|add_notices_crashed_guarded");
+    char text[96];
+    snprintf(text, sizeof(text), "OK|notice=%d,%d,%d+%d", values[0], values[1], values[2], extra);
+    return result(env, text);
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// v1.2.6: masukkan SATU item peralatan sebagai entri hadiah di panel "Pesan" bawaan game.
+// Hasil bedah libgame.so (armeabi-v7a), semua dari disassembly:
+//   UINoticesLayer::onClaim  -> ClaimUserBonus(UserBonusInfo{jenis,nilai}); jenis item => getGearInfoFromInt(nilai) lalu
+//                               UserDataManager::addGearInfoToBag  (tas penuh = item tidak masuk, entri tetap di Pesan).
+//   UINoticesLayer::initNotices menampilkan ikon item lewat getGearInfoFromInt(NoticesInfo.b) bila jenis hadiah = 6.
+//   NoticesInfo = { seq=0, tipe=4 (hadiah bonus), a = jenis hadiah (6 = item), b = nilai (item yang di-encode jadi int) }.
+//   Encode int memakai fungsi game sendiri: UserDataManager::getIntFromGearInfo(GearInfo) supaya skill/atribut acak
+//   hasil generatingGearByIndex ikut tersimpan dan tidak perlu menebak bit-field.
+// BELUM DIUJI di perangkat: angka jenis hadiah 6 diambil dari pola percabangan kode, bukan dari data. Bila ikon/hadiah
+// yang muncul bukan item, pakai dialog uji (tekan lama tombol Surat) dengan spec "4,<jenis>,<int>" untuk memetakan ulang.
+// Dipanggil di thread GL, dibungkus runGuarded. Java menjaga anti-ganda per unit lewat jurnal gear_done.
+// ---------------------------------------------------------------------------------------------
+namespace {
+using GetIntFromGearFn = int (*)(void* userDataManager, const void* gearInfo);
+struct GearNoticeJob {
+    GenerateGearFn generate;
+    GetIntFromGearFn toInt;
+    AddNoticesFn addNotice;
+    void* gdm;
+    void* udm;
+    void* mgr;
+    int index;
+    int quality;
+    alignas(8) unsigned char info[96];
+    int gearInt;
+    int generated;
+};
+void addGearNoticeBody(void* arg) {
+    GearNoticeJob* job = static_cast<GearNoticeJob*>(arg);
+    memset(job->info, 0, sizeof(job->info));
+    job->generate(job->info, job->gdm, job->index, job->quality, true);
+    job->generated = 1;
+    job->gearInt = job->toInt(job->udm, job->info);
+    NoticeRaw notice;
+    notice.seq = 0;
+    notice.type = 4;
+    notice.a = 6;
+    notice.b = job->gearInt;
+    notice.vb = nullptr;
+    notice.ve = nullptr;
+    notice.vc = nullptr;
+    job->addNotice(job->mgr, &notice);
+}
+}  // namespace
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative(
+        JNIEnv* env, jclass, jint index, jint quality) {
+    if (index < 1 || index > 999 || quality < 0 || quality > 5) {
+        return result(env, "UNSUPPORTED_RANGE|invalid_gear");
+    }
+    void* game = loadGameLibrary();
+    if (!game) return result(env, "GAME_LIBRARY_NOT_LOADED");
+    GetGameDataManager getGdm = reinterpret_cast<GetGameDataManager>(symbol(game, "_ZN15GameDataManager11getInstanceEv"));
+    GetUserDataManager getUdm = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
+    GetNoticesManagerFn getMgr = reinterpret_cast<GetNoticesManagerFn>(symbol(game, "_ZN14NoticesManager11getInstanceEv"));
+    GearNoticeJob job{};
+    job.generate = reinterpret_cast<GenerateGearFn>(symbol(game, "_ZN15GameDataManager21generatingGearByIndexEi15GearQualityTypeb"));
+    job.toInt = reinterpret_cast<GetIntFromGearFn>(symbol(game, "_ZN15UserDataManager17getIntFromGearInfoERK8GearInfo"));
+    job.addNotice = reinterpret_cast<AddNoticesFn>(symbol(game, "_ZN14NoticesManager10addNoticesERK11NoticesInfo"));
+    if (!getGdm || !getUdm || !getMgr || !job.generate || !job.toInt || !job.addNotice) {
+        return result(env, "GAME_SYMBOL_MISSING|gear_notice_bridge_unavailable");
+    }
+    job.gdm = getGdm();
+    job.udm = getUdm();
+    job.mgr = getMgr();
+    if (!job.gdm || !job.udm || !job.mgr) return result(env, "GAME_STATE_NOT_READY|gear_notice_managers_null");
+    job.index = index;
+    job.quality = quality;
+    if (!runGuarded(addGearNoticeBody, &job)) {
+        // Sebelum item sempat di-generate = index tidak ada di data game; sesudahnya = gagal menulis entri Pesan.
+        return result(env, job.generated ? "NOTICE_FAULTED|gear_notice_add_crashed_guarded"
+                                         : "GEAR_GENERATE_FAULTED|invalid_index_or_not_ready");
+    }
+    char text[96];
+    snprintf(text, sizeof(text), "OK|notice_gear=%d;q=%d;int=%d", index, quality, job.gearInt);
     return result(env, text);
 }

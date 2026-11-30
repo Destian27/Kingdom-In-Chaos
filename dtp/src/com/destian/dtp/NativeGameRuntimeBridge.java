@@ -53,6 +53,44 @@ public final class NativeGameRuntimeBridge {
         }
     }
 
+    /** v1.2.3: memasang hook damage Bos Dunia (sekali). Hasil "OK|..." = aktif; selain itu fitur damage langsung mati (game normal). */
+    public static String installWorldBossHooks() {
+        if (!ensureLoaded()) return "BRIDGE_NOT_LOADED|" + loadFailure;
+        try {
+            return installWorldBossHooksNative();
+        } catch (Throwable error) {
+            return "BRIDGE_CALL_FAILED|" + error.getClass().getSimpleName() + ": " + String.valueOf(error.getMessage());
+        }
+    }
+
+    /** v1.2.3: mulai menghitung damage ke boss (kunci nama dipisah koma). */
+    static boolean wbArm(String keys) {
+        if (!ensureLoaded()) return false;
+        try { return wbArmNative(keys); } catch (Throwable ignored) { return false; }
+    }
+
+    static void wbDisarm() {
+        if (!loaded) return;
+        try { wbDisarmNative(); } catch (Throwable ignored) { }
+    }
+
+    /** Damage yang terkumpul sejak panggilan terakhir; 0 bila belum ada / bridge belum siap. */
+    static long wbTakeDamage() {
+        if (!loaded) return 0L;
+        try { return Math.max(0L, wbTakeDamageNative()); } catch (Throwable ignored) { return 0L; }
+    }
+
+    /** true = pukulan berikutnya ke bos dunia membuatnya mati (HP server 0 / pertarungan diganti admin). */
+    static void wbSetKill(boolean kill) {
+        if (!loaded) return;
+        try { wbSetKillNative(kill); } catch (Throwable ignored) { }
+    }
+
+    static String wbStatus() {
+        if (!loaded) return "bridge_not_loaded";
+        try { return String.valueOf(wbStatusNative()); } catch (Throwable error) { return "status_error"; }
+    }
+
     /** Runs one real barter exchange or original in-game reward package. */
     public static String performBarter(int offerId) {
         if (!ensureLoaded()) return "BRIDGE_NOT_LOADED|" + loadFailure;
@@ -85,6 +123,26 @@ public final class NativeGameRuntimeBridge {
         if (!ensureLoaded()) return "BRIDGE_NOT_LOADED|" + loadFailure;
         try {
             return addGearNative(index, quality);
+        } catch (Throwable error) {
+            return "BRIDGE_CALL_FAILED|" + error.getClass().getSimpleName() + ": " + String.valueOf(error.getMessage());
+        }
+    }
+
+    /** v1.2.6: item peralatan sebagai hadiah di panel Pesan bawaan game (pemain menekan Klaim di game). Thread GL. */
+    public static String addGearNotice(int index, int quality) {
+        if (!ensureLoaded()) return "BRIDGE_NOT_LOADED|" + loadFailure;
+        try {
+            return addGearNoticeNative(index, quality);
+        } catch (Throwable error) {
+            return "BRIDGE_CALL_FAILED|" + error.getClass().getSimpleName() + ": " + String.valueOf(error.getMessage());
+        }
+    }
+
+    /** v1.2.5 (UJI): entri panel Pesan bawaan. spec = "tipe,a,b[,v0,v1,...]". Thread GL. */
+    public static String addNotice(String spec) {
+        if (!ensureLoaded()) return "BRIDGE_NOT_LOADED|" + loadFailure;
+        try {
+            return addNoticeNative(spec);
         } catch (Throwable error) {
             return "BRIDGE_CALL_FAILED|" + error.getClass().getSimpleName() + ": " + String.valueOf(error.getMessage());
         }
@@ -173,5 +231,13 @@ public final class NativeGameRuntimeBridge {
     private static native String performBarterNative(int offerId);
     private static native String getWalletNative();
     private static native String addGearNative(int index, int quality);
+    private static native String addNoticeNative(String spec);
+    private static native String addGearNoticeNative(int index, int quality);
     private static native String applyWalletTargetsNative(int coins, int crystals, int goblinCoins, int life, int eventEyes);
+    private static native String installWorldBossHooksNative();
+    private static native boolean wbArmNative(String keys);
+    private static native void wbDisarmNative();
+    private static native long wbTakeDamageNative();
+    private static native void wbSetKillNative(boolean kill);
+    private static native String wbStatusNative();
 }
