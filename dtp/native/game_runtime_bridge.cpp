@@ -970,11 +970,12 @@ void generateGearBody(void* arg) {
 
 void addToBagBody(void* arg) {
     AddGearJob* job = static_cast<AddGearJob*>(arg);
-    job->before = job->bagCount ? job->bagCount(job->udm) : -1;
+    // v1.3.7: addGearInfoToBag mengembalikan 1 hanya setelah menulis item ke slot kosong, dan 0 bila tidak ada slot kosong
+    // (terbukti dari bongkaran 0x2e1958: jalur sukses `movs r0,#1`, jalur tas penuh `movs r0,#0`).
+    // JANGAN verifikasi dengan getBagCount(): fungsi itu mengembalikan KAPASITAS tas (20 x halaman terbuka, mis. 40),
+    // bukan jumlah item, jadi nilainya tidak pernah bertambah -> dulu selalu salah lapor BAG_VERIFY_FAILED dan Java
+    // mengulang tiap 5 dtk (item masuk berulang-ulang). Verifikasi sebenarnya dilakukan addGearNative lewat isi tas.
     job->added = job->addToBag(job->udm, job->info) ? 1 : 0;
-    job->after = job->bagCount ? job->bagCount(job->udm) : -1;
-    // pastikan item BENAR-BENAR tersimpan: isi tas harus bertambah tepat 1.
-    if (job->added && job->bagCount && job->after != job->before + 1) job->verifyFailed = 1;
 }
 
 // Hex 32 byte pertama GearInfo (untuk diagnosis di layar: pointer data kosong = 00000000).
@@ -1145,6 +1146,31 @@ GetBagGearsFn rawBagGetter(void* game) {
     return reinterpret_cast<GetBagGearsFn>(symbol(game, "_ZN15UserDataManager18getGearInfoFromBagERSt6vectorI8GearInfoSaIS1_EE"));
 }
 
+// v1.3.7: hitung isi tas SEBENARNYA. getGearInfoFromBag menyalin tiap slot terisi (maks 80 slot) sebagai GearInfo 24 byte,
+// jadi jumlah item = (end-begin)/24. `matches` = berapa item yang int-nya sama dengan item yang akan/telah ditambahkan.
+struct BagScanJob {
+    GetBagGearsFn getBag; int (*toInt)(void*, const void*);
+    void* udm; const void* wantInfo; int wantInt; bool haveWant;
+    RawVec vec; int total; int matches;
+};
+void bagScanBody(void* arg) {
+    BagScanJob* j = static_cast<BagScanJob*>(arg);
+    j->total = -1; j->matches = 0;
+    if (j->toInt && j->wantInfo && !j->haveWant) { j->wantInt = j->toInt(j->udm, j->wantInfo); j->haveWant = true; }
+    memset(&j->vec, 0, sizeof(j->vec));
+    j->getBag(j->udm, &j->vec);
+    if (!j->vec.begin || j->vec.end <= j->vec.begin) { j->total = 0; return; }
+    long bytes = static_cast<unsigned char*>(j->vec.end) - static_cast<unsigned char*>(j->vec.begin);
+    if (bytes % kGearInfoBytes != 0) return;
+    int n = static_cast<int>(bytes / kGearInfoBytes);
+    if (n > kMaxFilterItems) return;
+    j->total = n;
+    if (j->toInt && j->haveWant) {
+        unsigned char* base = static_cast<unsigned char*>(j->vec.begin);
+        for (int i = 0; i < n; i++) if (j->toInt(j->udm, base + static_cast<long>(i) * kGearInfoBytes) == j->wantInt) j->matches++;
+    }
+}
+
 }  // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -1232,15 +1258,32 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNative(
         snprintf(text, sizeof(text), "GEAR_INVALID|crash_probe_failed;idx=%d;q=%d;okq=0x%x;info=%s", index, quality, okMask, hex);
         return result(env, text);
     }
+    // v1.3.7: hitung isi tas SEBENARNYA sebelum & sesudah (pembaca asli tanpa saringan). Bila pembacaan tidak tersedia,
+    // kembalian addGearInfoToBag (1 = sudah ditulis ke slot) tetap dipercaya, karena itu bukti dari game sendiri.
+    BagScanJob scanBefore{}, scanAfter{};
+    GetBagGearsFn rawGetter = rawBagGetter(game);
+    scanBefore.getBag = scanAfter.getBag = rawGetter;
+    scanBefore.toInt = scanAfter.toInt = job.toInt;
+    scanBefore.udm = scanAfter.udm = job.udm;
+    scanBefore.wantInfo = scanAfter.wantInfo = job.info;
+    const bool beforeOk = rawGetter && runGuarded(bagScanBody, &scanBefore) && scanBefore.total >= 0;
+    if (beforeOk) { scanAfter.wantInt = scanBefore.wantInt; scanAfter.haveWant = scanBefore.haveWant; }
     if (!runGuarded(addToBagBody, &job)) return result(env, "GEAR_ADD_FAULTED|addGearInfoToBag_crashed_guarded");
     if (!job.added) return result(env, "BAG_FULL|gear_not_added");
-    if (job.verifyFailed) {
-        char vtext[120];
-        snprintf(vtext, sizeof(vtext), "BAG_VERIFY_FAILED|before=%d;after=%d", job.before, job.after);
-        return result(env, vtext);
+    const bool afterOk = beforeOk && runGuarded(bagScanBody, &scanAfter) && scanAfter.total >= 0;
+    char text[160];
+    if (afterOk) {
+        const bool grew = scanAfter.total > scanBefore.total;
+        const bool sameGrew = scanBefore.haveWant && scanAfter.matches > scanBefore.matches;
+        if (!grew && !sameGrew) {
+            snprintf(text, sizeof(text), "BAG_VERIFY_FAILED|items=%d>%d;same=%d>%d", scanBefore.total, scanAfter.total,
+                     scanBefore.matches, scanAfter.matches);
+            return result(env, text);
+        }
+        snprintf(text, sizeof(text), "OK|gear=%d;q=%d;items=%d>%d", index, quality, scanBefore.total, scanAfter.total);
+        return result(env, text);
     }
-    char text[120];
-    snprintf(text, sizeof(text), "OK|gear=%d;q=%d;bag=%d>%d", index, quality, job.before, job.after);
+    snprintf(text, sizeof(text), "OK|gear=%d;q=%d;items=unverified", index, quality);
     return result(env, text);
 }
 

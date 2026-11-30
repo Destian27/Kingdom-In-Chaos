@@ -444,7 +444,9 @@ final class NativeGameRuntimeSync {
                                             record.put("gear_done", ++done);
                                             prefs.edit().putString(key, record.toString()).commit();
                                         } else {
-                                            if (gr != null && (gr.startsWith("BAG_VERIFY_FAILED") || gr.startsWith("GEAR_ADD_FAULTED")))
+                                            if (gr != null && gr.startsWith("BAG_FULL"))
+                                                toast(activity, "Item #" + g.optInt("index") + " belum masuk: tas penuh, kosongkan slot (jual/buang item). Akan dicoba lagi otomatis.");
+                                            else if (gr != null && (gr.startsWith("BAG_VERIFY_FAILED") || gr.startsWith("GEAR_ADD_FAULTED")))
                                                 toast(activity, "Item #" + g.optInt("index") + " belum masuk tas: " + gr);
                                             gearRetryNotBeforeMs = android.os.SystemClock.elapsedRealtime() + GEAR_RETRY_COOLDOWN_MS;   // v1.3.6
                                             result = "GEAR_DEFERRED|" + gr; stop = true; break;

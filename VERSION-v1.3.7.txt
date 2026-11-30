@@ -1,0 +1,1 @@
+v1.3.7 - Perbaikan 'Item belum masuk tas': verifikasi memakai isi tas nyata (getBagCount ternyata KAPASITAS), tidak lagi salah lapor BAG_VERIFY_FAILED dan tidak mengulang kirim item

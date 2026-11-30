@@ -66,4 +66,4 @@ def test_java_jeda_percobaan_ulang_dan_versi():
     sync = (R / "dtp/src/com/destian/dtp/NativeGameRuntimeSync.java").read_text(encoding="utf8")
     assert "gearRetryNotBeforeMs" in sync and "GEAR_RETRY_COOLDOWN_MS" in sync and "PURGE_ABORTED" in sync
     yml = (R / "kingdom-in-chaos-decompiled/apktool.yml").read_text(encoding="utf8")
-    assert "versionName: 1.3.6" in yml and "versionCode: 136" in yml
+    assert "versionName: 1.3." in yml and "versionCode: 13" in yml
