@@ -368,6 +368,7 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
           <input id="heroReason" maxlength="500" autocomplete="off" placeholder="Contoh: seimbangkan kesulitan hero">
           <div class="toolbar">
             <button type="button" id="btnHeroSave">Simpan Hero</button>
+            <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:13px"><input type="checkbox" id="heroSwapNow" checked style="width:auto;margin:0"> Ganti bos langsung setelah simpan</label>
             <button type="button" class="ghost" id="btnHeroReload">Muat ulang</button>
           </div>
           <div class="safeNote" id="heroSummary">Ringkasan 3 hero muncul setelah dimuat.</div>
@@ -1701,11 +1702,16 @@ admin$("btnHeroSave").onclick = async () => {
   try {
     const reason = requiredReason("heroReason");
     const stats = heroCollect();
-    if (!confirm("Simpan statistik 3 hero (Alchemist, Beholder, Centaur)? Berlaku langsung ke pertarungan yang sedang berjalan.")) return;
+    const swap = admin$("heroSwapNow") && admin$("heroSwapNow").checked;
+    if (!confirm(swap
+      ? "Simpan statistik 3 hero, lalu GANTI bos sekarang? Bos yang sedang bertarung langsung mati dan diganti " + HERO_NAMES[heroShown] + " dengan statistik baru (HP penuh)."
+      : "Simpan statistik 3 hero (Alchemist, Beholder, Centaur)? Berlaku langsung ke pertarungan yang sedang berjalan.")) return;
     msg.textContent = "Menyimpan...";
-    await gameAdminRequest("save_world_boss_settings", { settings: { boss_stats: stats }, reason });
+    await gameAdminRequest("save_world_boss_settings", { settings: swap ? { boss_stats: stats, swap_boss: heroShown } : { boss_stats: stats }, reason });
     await loadHeroAdmin();
-    msg.textContent = "Tersimpan dan langsung diterapkan. Game membaca nilai baru dalam beberapa detik.";
+    msg.textContent = swap
+      ? "Tersimpan. Bos lama langsung mati dan " + HERO_NAMES[heroShown] + " muncul dengan statistik baru (pemain menerima dalam 1-2 detik)."
+      : "Tersimpan dan langsung diterapkan. Game membaca nilai baru dalam beberapa detik.";
     if (typeof refreshActivityQuietly === "function") refreshActivityQuietly();
   } catch (e) { msg.textContent = e.message; }
   finally { btn.disabled = false; }
