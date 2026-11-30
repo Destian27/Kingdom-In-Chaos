@@ -300,9 +300,16 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
     </div></section>
   <section class="page hide" id="page-surat"><div class="card" id="playerMailAdminCard">
       <p class="sectionTitle">Surat Hadiah Pemain</p>
-      <p class="mini">Kirim hadiah ke pemain. Email Google hanya dipakai untuk menemukan pemain tujuan; tidak ada email yang dikirim. Hadiah masuk otomatis ke saldo game saat game pemain online (sekitar 20 detik); bila game sedang tertutup, hadiah masuk saat game dibuka lagi. Surat tanpa hadiah hanya tercatat.</p>
+      <p class="mini">Kirim hadiah ke pemain yang dipilih dari daftar (atau lewat ID pemain). Tidak ada email yang dikirim. Hadiah masuk otomatis ke saldo game saat game pemain online (sekitar 20 detik); bila game sedang tertutup, hadiah masuk saat game dibuka lagi. Surat tanpa hadiah hanya tercatat.</p>
       <div class="dataGrid">
-        <div><label for="mailRecipientEmail">Email akun Google pemain</label><input id="mailRecipientEmail" type="email" maxlength="254" placeholder="pemain@gmail.com"></div>
+        <div style="grid-column:1/-1" class="gearBox" id="mailPlayerBox">
+          <label for="mailPlayerSearch">Pemain tujuan (semua pemain tampil otomatis)</label>
+          <input id="mailPlayerSearch" type="search" placeholder="Cari nama atau ID pemain...">
+          <select id="mailPlayerSelect" size="6" style="min-height:140px;margin-top:8px"></select>
+          <label for="mailPlayerId">Atau cari manual lewat ID pemain</label>
+          <input id="mailPlayerId" type="number" min="1" step="1" inputmode="numeric" placeholder="mis. 6">
+          <div class="mini" id="mailPlayerPicked" style="margin-top:6px">Belum ada pemain dipilih.</div>
+        </div>
         <div><label for="mailExpiresAt">Kedaluwarsa (opsional)</label><input id="mailExpiresAt" type="datetime-local"></div>
         <div><label for="mailSubject">Judul surat</label><input id="mailSubject" maxlength="100" value="Hadiah dari Admin"></div>
         <div><label for="mailCoins">Hadiah Koin</label><input id="mailCoins" type="number" min="0" value="0"></div>
@@ -322,6 +329,8 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
           <div><label for="gearCount">Jumlah (1–99)</label><input id="gearCount" type="number" min="1" max="99" value="1"></div>
         </div>
         <button type="button" class="ghost full" id="btnGearAdd" style="margin-top:10px">Tambah Item ke Surat</button>
+        <p class="mini" style="margin-top:12px"><b>Item Universal (6 pilihan)</b> — tekan untuk menambah ke surat sesuai Jumlah di atas:</p>
+        <div id="uniQuick" style="display:grid;grid-template-columns:1fr 1fr;gap:8px"></div>
         <div id="gearList"></div>
       </div>
       <label for="mailMessage">Isi surat</label><textarea id="mailMessage" maxlength="2000" placeholder="Terima kasih sudah bermain Kingdom In Chaos DTP..."></textarea>
@@ -527,6 +536,7 @@ function goPage(name) {
   try { history.replaceState(null, "", "#" + name); } catch (e) {}
   window.scrollTo(0, 0);
   if (name !== "maintenance" && !dashboardOpen && typeof openPlayerDashboard === "function") openPlayerDashboard();
+  else if (name === "surat" && dashboardOpen && typeof loadGooglePlayers === "function" && !(typeof playersCache !== "undefined" && playersCache.length)) loadGooglePlayers().catch(() => {});
   else if (name === "error" && dashboardOpen && typeof loadErrorLogs === "function") loadErrorLogs().catch(() => {});
 
   if (name === "wb" && typeof loadWorldBossAdmin === "function") loadWorldBossAdmin().catch(() => {});
@@ -816,13 +826,14 @@ function renderPlayers() {
     const e = playerWallet(p);
     const avatar = safeImageUrl(p.avatar_url);
     const avatarHtml = avatar ? `<img src="${escapeHtml(avatar)}" alt="Avatar Google" loading="lazy" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px">` : "";
-    return `<tr${lastWalletFlash && p.player_uuid === lastWalletFlash ? ' class="flashRow"' : ''}><td>${i + 1}</td><td>${avatarHtml}<b>${escapeHtml(p.nickname || p.google_name || "Belum dibuat")}</b></td><td><b>${escapeHtml(p.player_id ?? "-")}</b></td><td class="num">${fmtNum(e.coins)}</td><td class="num"><b>${fmtNum(e.crystals)}</b></td><td class="num">${fmtNum(e.goblin_coins)}</td><td class="num">${fmtNum(e.meat)}/24</td><td>${escapeHtml(p.email || "-")}${p.email_verified ? "" : '<br><span class="mini">Belum terverifikasi</span>'}</td><td>${isOnline(p) ? "<b>Online</b>" : "Terakhir: " + escapeHtml(formatDate(p.last_seen_at))}</td><td><button type="button" class="ghost mailToPlayer" data-email="${escapeHtml(p.email || "")}">Kirim Surat</button> <button type="button" class="danger delPlayerBtn" data-uuid="${escapeHtml(p.player_uuid || "")}">Hapus Akun</button></td></tr>`;
+    return `<tr${lastWalletFlash && p.player_uuid === lastWalletFlash ? ' class="flashRow"' : ''}><td>${i + 1}</td><td>${avatarHtml}<b>${escapeHtml(p.nickname || p.google_name || "Belum dibuat")}</b></td><td><b>${escapeHtml(p.player_id ?? "-")}</b></td><td class="num">${fmtNum(e.coins)}</td><td class="num"><b>${fmtNum(e.crystals)}</b></td><td class="num">${fmtNum(e.goblin_coins)}</td><td class="num">${fmtNum(e.meat)}/24</td><td>${escapeHtml(p.email || "-")}${p.email_verified ? "" : '<br><span class="mini">Belum terverifikasi</span>'}</td><td>${isOnline(p) ? "<b>Online</b>" : "Terakhir: " + escapeHtml(formatDate(p.last_seen_at))}</td><td><button type="button" class="ghost mailToPlayer" data-uuid="${escapeHtml(p.player_uuid || "")}">Kirim Surat</button> <button type="button" class="danger delPlayerBtn" data-uuid="${escapeHtml(p.player_uuid || "")}">Hapus Akun</button></td></tr>`;
   }).join("") : `<tr><td colspan="10">${all.length ? "Tidak ada pemain yang cocok dengan pencarian." : "Belum ada pemain Google. Pemain akan tampil otomatis setelah login Google dan menyelesaikan profil."}</td></tr>`;
+  if (typeof renderMailPlayers === "function") renderMailPlayers();
   admin$("googlePlayerRows").querySelectorAll(".delPlayerBtn").forEach(btn => btn.onclick = () => {
     const p = playersCache.find(x => x.player_uuid === btn.getAttribute("data-uuid")); if (p) openDeletePlayer(p);
   });
   admin$("googlePlayerRows").querySelectorAll(".mailToPlayer").forEach(btn => btn.onclick = () => {
-    admin$("mailRecipientEmail").value = btn.getAttribute("data-email") || "";
+    setMailPlayer(btn.getAttribute("data-uuid") || "");
     goPage("surat");
     admin$("mailSubject").focus();
   });
@@ -1200,13 +1211,17 @@ async function loadPlayerMail() {
       const r = m.reward_config || {};
       let reward = `Mata Event ${r.event_eyes||0} • Kristal ${r.crystals||0} • Koin ${r.coins||0} • Goblin ${r.goblin_coins||0} • Daging ${r.meat||0}`;
       if (Array.isArray(r.gear) && r.gear.length) reward += " • Item: " + r.gear.map(g => `${gearName(g.index)} (${qualityLabel(g.quality, g.index)}) x${g.count}`).join(", ");
-      return `<tr><td>${escapeHtml(m.recipient_email)}</td><td>${escapeHtml(m.subject)}</td><td>${escapeHtml(reward)}</td><td>${escapeHtml(formatDate(m.created_at))}</td><td>${m.claimed_at ? "Sudah masuk<br>"+escapeHtml(formatDate(m.claimed_at)) : (Object.entries(r).some(([k, v]) => k === "gear" ? Array.isArray(v) && v.length : Number(v) > 0) ? "Menunggu pemain online" : "Tanpa hadiah")}</td></tr>`;
+      const pl = playersCache.find(x => x.player_uuid === m.player_uuid);
+      const who = pl ? `${pl.nickname || pl.google_name || "Pemain"} (ID ${pl.player_id ?? "-"})` : m.recipient_email;
+      return `<tr><td>${escapeHtml(who)}</td><td>${escapeHtml(m.subject)}</td><td>${escapeHtml(reward)}</td><td>${escapeHtml(formatDate(m.created_at))}</td><td>${m.claimed_at ? "Sudah masuk<br>"+escapeHtml(formatDate(m.claimed_at)) : (Object.entries(r).some(([k, v]) => k === "gear" ? Array.isArray(v) && v.length : Number(v) > 0) ? "Menunggu pemain online" : "Tanpa hadiah")}</td></tr>`;
     }).join("") : `<tr><td colspan="5">Belum ada Surat terkirim.</td></tr>`;
   } catch (e) { rows.innerHTML = `<tr><td colspan="5">${escapeHtml(e.message)}</td></tr>`; }
 }
 admin$("btnPlayerMailRefresh").onclick = loadPlayerMail;
 admin$("btnSendPlayerMail").onclick = async () => {
   const btn = admin$("btnSendPlayerMail"), status = admin$("playerMailStatus");
+  const manualId = admin$("mailPlayerId").value.trim();
+  if (!mailPickedUuid && !/^\d{1,18}$/.test(manualId)) { status.textContent = "Pilih pemain dari daftar atau isi ID pemain dulu."; return; }
   btn.disabled = true; status.textContent = "Mengirim Surat ke Kotak Surat pemain...";
   try {
     const reward = {
@@ -1218,7 +1233,7 @@ admin$("btnSendPlayerMail").onclick = async () => {
     };
     if (mailGear.length) reward.gear = mailGear.map(g => ({ index: g.index, quality: g.quality, count: g.count }));
     const data = await gameAdminRequest("send_player_mail", {
-      recipient_email: admin$("mailRecipientEmail").value.trim(),
+      ...(mailPickedUuid ? { player_uuid: mailPickedUuid } : { player_id: manualId }),
       subject: admin$("mailSubject").value.trim(),
       message: admin$("mailMessage").value.trim(), reward_config: reward,
       expires_at: localDateTimeToIso("mailExpiresAt"), reason: admin$("mailReason").value.trim()
@@ -1234,6 +1249,46 @@ admin$("btnSendPlayerMail").onclick = async () => {
   finally { btn.disabled = false; }
 };
 
+
+
+// ---------------- v1.3.2: pemilih pemain Surat (tanpa email) + tombol cepat Item Universal ----------------
+let mailPickedUuid = "";
+function mailPlayerLabel(p) { return `ID ${p.player_id ?? "-"} — ${p.nickname || p.google_name || "Belum dibuat"}${isOnline(p) ? " • Online" : ""}`; }
+function updateMailPicked() {
+  const el = admin$("mailPlayerPicked"); if (!el) return;
+  const p = playersCache.find(x => x.player_uuid === mailPickedUuid);
+  const manual = admin$("mailPlayerId").value.trim();
+  el.textContent = p ? `Dipilih: ${mailPlayerLabel(p)}` : (/^\d{1,18}$/.test(manual) ? `Tujuan: ID pemain ${manual} (dicari server saat dikirim)` : "Belum ada pemain dipilih.");
+}
+function renderMailPlayers() {
+  const sel = admin$("mailPlayerSelect"); if (!sel) return;
+  const q = admin$("mailPlayerSearch").value.trim().toLowerCase();
+  const idNum = p => { const n = Number(p.player_id); return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER; };
+  const list = playersCache.filter(p => !q || [p.nickname, p.google_name, p.player_id].some(v => String(v ?? "").toLowerCase().includes(q))).sort((a, b) => idNum(a) - idNum(b));
+  sel.innerHTML = list.length ? list.map(p => `<option value="${escapeHtml(p.player_uuid)}"${p.player_uuid === mailPickedUuid ? " selected" : ""}>${escapeHtml(mailPlayerLabel(p))}</option>`).join("") : `<option value="">${playersCache.length ? "Tidak ada pemain cocok" : "Memuat pemain..."}</option>`;
+  updateMailPicked();
+}
+function setMailPlayer(uuid) {
+  mailPickedUuid = uuid || ""; admin$("mailPlayerSearch").value = "";
+  const p = playersCache.find(x => x.player_uuid === mailPickedUuid);
+  admin$("mailPlayerId").value = p && p.player_id != null ? String(p.player_id) : "";
+  renderMailPlayers();
+}
+admin$("mailPlayerSearch").addEventListener("input", renderMailPlayers);
+admin$("mailPlayerSelect").addEventListener("change", () => {
+  mailPickedUuid = admin$("mailPlayerSelect").value || "";
+  const p = playersCache.find(x => x.player_uuid === mailPickedUuid);
+  admin$("mailPlayerId").value = p && p.player_id != null ? String(p.player_id) : "";
+  updateMailPicked();
+});
+admin$("mailPlayerId").addEventListener("input", () => {
+  const v = admin$("mailPlayerId").value.trim();
+  const p = playersCache.find(x => String(x.player_id) === v);
+  mailPickedUuid = p ? p.player_uuid : "";
+  if (p) admin$("mailPlayerSelect").value = p.player_uuid;
+  updateMailPicked();
+});
+renderMailPlayers();
 
 // ---------------- v1.1.2: katalog & pemilih item peralatan ----------------
 // Sumber: gear.xml game (didekompres) + nama Indonesia dari id.xml. q = kualitas tetap (4 kuning, 5 merah) untuk
@@ -1277,6 +1332,18 @@ function renderGearList() {
     else { if (mailGear.length >= 10) { admin$("playerMailStatus").textContent = "Maksimal 10 jenis item per surat."; return; } mailGear.push({ index, quality, count }); }
     admin$("playerMailStatus").textContent = ""; renderGearList();
   };
+
+  // v1.3.2: 6 tombol cepat Item Universal (Jubah/Kalung/Cincin x Kuning/Merah)
+  const UNI = [[679,"Jubah"],[680,"Kalung"],[681,"Cincin"]];
+  admin$("uniQuick").innerHTML = UNI.flatMap(([i, n]) => [[4,"Kuning"],[5,"Merah"]].map(([q, ql]) => `<button type="button" class="ghost uniBtn" data-i="${i}" data-q="${q}">${n} Universal ${ql}</button>`)).join("");
+  admin$("uniQuick").querySelectorAll(".uniBtn").forEach(b => b.onclick = () => {
+    const index = Number(b.dataset.i), quality = Number(b.dataset.q), count = Number(admin$("gearCount").value || 1);
+    if (!Number.isInteger(count) || count < 1 || count > 99) { admin$("playerMailStatus").textContent = "Jumlah item harus 1–99."; return; }
+    const ex = mailGear.find(x => x.index === index && x.quality === quality);
+    if (ex) ex.count = Math.min(99, ex.count + count);
+    else { if (mailGear.length >= 10) { admin$("playerMailStatus").textContent = "Maksimal 10 jenis item per surat."; return; } mailGear.push({ index, quality, count }); }
+    admin$("playerMailStatus").textContent = ""; renderGearList();
+  });
   renderGearItems(); renderGearList();
 })();
 

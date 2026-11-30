@@ -921,6 +921,8 @@ struct AddGearJob {
     alignas(8) unsigned char info[96];  // GearInfo ~24 byte; sisanya cadangan agar aman
     int added;                          // 1 = masuk tas, 0 = tas penuh
     int generated;
+    int invalid;                        // v1.3.2: 1 = item kosong, tidak dimasukkan
+    int (*toInt)(void*, const void*);   // getIntFromGearInfo (opsional)
 };
 
 void addGearBody(void* arg) {
@@ -928,6 +930,7 @@ void addGearBody(void* arg) {
     memset(job->info, 0, sizeof(job->info));
     job->generate(job->info, job->gdm, job->index, job->quality, true);
     job->generated = 1;
+    if (job->toInt && job->toInt(job->udm, job->info) == 0) { job->invalid = 1; return; }
     job->added = job->addToBag(job->udm, job->info) ? 1 : 0;
 }
 }  // namespace
@@ -945,6 +948,7 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNative(
     AddGearJob job{};
     job.generate = reinterpret_cast<GenerateGearFn>(symbol(game, "_ZN15GameDataManager21generatingGearByIndexEi15GearQualityTypeb"));
     job.addToBag = reinterpret_cast<AddGearToBagFn>(symbol(game, "_ZN15UserDataManager16addGearInfoToBagERK8GearInfo"));
+    job.toInt = reinterpret_cast<int (*)(void*, const void*)>(symbol(game, "_ZN15UserDataManager17getIntFromGearInfoERK8GearInfo"));
     if (!getGdm || !getUdm || !job.generate || !job.addToBag) {
         return result(env, "GAME_SYMBOL_MISSING|gear_bridge_unavailable");
     }
@@ -954,6 +958,7 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNative(
     job.index = index;
     job.quality = quality;
     if (!runGuarded(addGearBody, &job)) return result(env, "GEAR_GENERATE_FAULTED|invalid_index_or_not_ready");
+    if (job.invalid) return result(env, "GEAR_INVALID|generated_item_empty");
     if (!job.added) return result(env, "BAG_FULL|gear_not_added");
     char text[96];
     snprintf(text, sizeof(text), "OK|gear=%d;q=%d", index, quality);
@@ -1062,6 +1067,7 @@ struct GearNoticeJob {
     alignas(8) unsigned char info[96];
     int gearInt;
     int generated;
+    int invalid;   // v1.3.2: 1 = hasil generatingGearByIndex tidak valid, JANGAN dimasukkan ke Pesan/tas
 };
 void addGearNoticeBody(void* arg) {
     GearNoticeJob* job = static_cast<GearNoticeJob*>(arg);
@@ -1069,6 +1075,9 @@ void addGearNoticeBody(void* arg) {
     job->generate(job->info, job->gdm, job->index, job->quality, true);
     job->generated = 1;
     job->gearInt = job->toInt(job->udm, job->info);
+    // v1.3.2: int 0 = item kosong/tidak valid (index+kualitas tidak ada di data game). Item kosong di tas membuat
+    // UIArmoryLayer::showBagGears -> CompareGearByPart menabrak pointer null saat Perlengkapan dibuka.
+    if (job->gearInt == 0) { job->invalid = 1; return; }
     NoticeRaw notice;
     notice.seq = 0;
     notice.type = 4;
@@ -1110,6 +1119,7 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative(
         return result(env, job.generated ? "NOTICE_FAULTED|gear_notice_add_crashed_guarded"
                                          : "GEAR_GENERATE_FAULTED|invalid_index_or_not_ready");
     }
+    if (job.invalid) return result(env, "GEAR_INVALID|generated_item_empty");
     char text[96];
     snprintf(text, sizeof(text), "OK|notice_gear=%d;q=%d;int=%d", index, quality, job.gearInt);
     return result(env, text);

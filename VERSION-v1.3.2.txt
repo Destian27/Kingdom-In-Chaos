@@ -1,0 +1,1 @@
+v1.3.2 - Surat: pilih pemain + 6 Item Universal + guard item kosong (crash Perlengkapan)

@@ -350,12 +350,21 @@ final class NativeGameRuntimeSync {
                                         // panel Pesan kosong. Bila jembatan Pesan tidak tersedia di build libgame ini, jatuh ke jalur
                                         // lama (langsung ke tas) agar item tetap sampai ke pemain. Jurnal gear_done tetap per unit.
                                         String gr = NativeGameRuntimeBridge.addGearNotice(g.optInt("index"), g.optInt("quality"));
-                                        if (gr != null && (gr.startsWith("GAME_SYMBOL_MISSING") || gr.startsWith("NOTICE_FAULTED")
-                                                || gr.startsWith("UNSUPPORTED_RANGE"))) {
+                                        // v1.3.2: jalur langsung ke tas HANYA bila jembatan Pesan tidak ada. Setelah NOTICE_FAULTED /
+                                        // GEAR_INVALID item tidak boleh dipaksa ke tas (item kosong = crash saat buka Perlengkapan).
+                                        if (gr != null && gr.startsWith("GAME_SYMBOL_MISSING")) {
                                             Log.w(TAG, "Jembatan Pesan gagal (" + gr + "), memakai jalur langsung ke tas");
                                             gr = NativeGameRuntimeBridge.addGear(g.optInt("index"), g.optInt("quality"));
                                         }
                                         prefs.edit().putString("native_mail_last_result", gr).apply();
+                                        if (gr != null && (gr.startsWith("GEAR_INVALID") || gr.startsWith("GEAR_GENERATE_FAULTED")
+                                                || gr.startsWith("NOTICE_FAULTED") || gr.startsWith("UNSUPPORTED_RANGE"))) {
+                                            // v1.3.2: tidak bisa diperbaiki dengan mengulang; lewati unit ini agar tidak berputar tiap detik.
+                                            Log.w(TAG, "Item peralatan dilewati (tidak valid): " + gr);
+                                            record.put("gear_done", ++done);
+                                            prefs.edit().putString(key, record.toString()).commit();
+                                            continue;
+                                        }
                                         if (gr != null && gr.startsWith("OK|")) {
                                             record.put("gear_done", ++done);
                                             prefs.edit().putString(key, record.toString()).commit();
