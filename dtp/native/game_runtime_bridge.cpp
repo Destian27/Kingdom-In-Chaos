@@ -1478,16 +1478,28 @@ struct GearNoticeJob {
     int gearInt;
     int generated;
     int invalid;   // v1.3.2: 1 = hasil generatingGearByIndex tidak valid, JANGAN dimasukkan ke Pesan/tas
+    GearProbe probe;      // v1.3.7: uji crash yang sama dengan jalur tas (item rusak tidak boleh sampai ke tombol Klaim)
+    bool checkProbe;
 };
 void addGearNoticeBody(void* arg) {
     GearNoticeJob* job = static_cast<GearNoticeJob*>(arg);
-    memset(job->info, 0, sizeof(job->info));
-    job->generate(job->info, job->gdm, job->index, job->quality, true);
-    job->generated = 1;
-    job->gearInt = job->toInt(job->udm, job->info);
-    // v1.3.2: int 0 = item kosong/tidak valid (index+kualitas tidak ada di data game). Item kosong di tas membuat
-    // UIArmoryLayer::showBagGears -> CompareGearByPart menabrak pointer null saat Perlengkapan dibuka.
-    if (job->gearInt == 0) { job->invalid = 1; return; }
+    // v1.3.7: coba isNew=true lalu isNew=false; hanya item yang indeksnya benar, int-nya != 0, dan lolos uji crash
+    // (CompareGearByPart dst.) yang boleh jadi hadiah di Pesan. Klaim bawaan game lalu memasukkannya ke tas.
+    bool usable = false;
+    for (int attempt = 0; attempt < 2 && !usable; attempt++) {
+        memset(job->info, 0, sizeof(job->info));
+        job->generate(job->info, job->gdm, job->index, job->quality, attempt == 0);
+        job->generated = 1;
+        job->gearInt = job->toInt(job->udm, job->info);
+        // v1.3.2: int 0 = item kosong/tidak valid (index+kualitas tidak ada di data game). Item kosong di tas membuat
+        // UIArmoryLayer::showBagGears -> CompareGearByPart menabrak pointer null saat Perlengkapan dibuka.
+        if (job->gearInt == 0) continue;
+        int gotIndex = -1; memcpy(&gotIndex, job->info, sizeof(gotIndex));
+        if (gotIndex != job->index) continue;
+        if (job->checkProbe && !gearLooksUsable(&job->probe, job->info)) continue;
+        usable = true;
+    }
+    if (!usable) { job->invalid = 1; return; }
     NoticeRaw notice;
     notice.seq = 0;
     notice.type = 4;
@@ -1524,6 +1536,11 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative(
     if (!job.gdm || !job.udm || !job.mgr) return result(env, "GAME_STATE_NOT_READY|gear_notice_managers_null");
     job.index = index;
     job.quality = quality;
+    loadGearProbe(game, &job.probe);
+    ensureGearShield(game);
+    const bool probeUnavailable = !gearProbeReliable() && g_shieldTried >= 6;
+    if (!gearProbeReliable() && !probeUnavailable) return result(env, "GAME_STATE_NOT_READY|probe_control_pending");
+    job.checkProbe = !probeUnavailable;
     if (!runGuarded(addGearNoticeBody, &job)) {
         // Sebelum item sempat di-generate = index tidak ada di data game; sesudahnya = gagal menulis entri Pesan.
         return result(env, job.generated ? "NOTICE_FAULTED|gear_notice_add_crashed_guarded"

@@ -9,10 +9,10 @@ def test_surat_chip_removed():
     assert "root.removeView(existing)" in body
     assert 'setText("Surat")' not in body and "root.addView" not in body
 
-def test_gear_goes_direct_to_bag():
+def test_gear_goes_to_pesan_panel():
     s = (J / "NativeGameRuntimeSync.java").read_text(encoding="utf8")
-    assert "NativeGameRuntimeBridge.addGear(" in s
-    assert "addGearNotice(" not in s
+    assert "NativeGameRuntimeBridge.addGearNotice(" in s
+    assert "NativeGameRuntimeBridge.addGear(" not in s
     assert "purgeInvalidBag" in s
 
 def test_native_verifies_and_purges():

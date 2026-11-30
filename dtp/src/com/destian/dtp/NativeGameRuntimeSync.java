@@ -428,7 +428,7 @@ final class NativeGameRuntimeSync {
                                         // v1.3.4: item dari server LANGSUNG masuk ke tas Perlengkapan (tanpa panel Pesan / tombol Klaim).
                                         // addGear = generatingGearByIndex + addGearInfoToBag, lalu native memverifikasi isi tas bertambah 1.
                                         // Jurnal gear_done tetap per unit, jadi retry tidak menggandakan item yang sudah masuk.
-                                        String gr = NativeGameRuntimeBridge.addGear(g.optInt("index"), g.optInt("quality"));
+                                        String gr = NativeGameRuntimeBridge.addGearNotice(g.optInt("index"), g.optInt("quality"));   // v1.3.7: ke panel Pesan, pemain klaim sendiri
                                         prefs.edit().putString("native_mail_last_result", gr).apply();
                                         // GEAR_INVALID / GEAR_GENERATE_FAULTED / UNSUPPORTED_RANGE: tidak bisa diperbaiki dengan mengulang;
                                         // lewati unit ini agar tidak berputar tiap detik (item kosong tidak pernah dimasukkan ke tas).
@@ -444,10 +444,8 @@ final class NativeGameRuntimeSync {
                                             record.put("gear_done", ++done);
                                             prefs.edit().putString(key, record.toString()).commit();
                                         } else {
-                                            if (gr != null && gr.startsWith("BAG_FULL"))
-                                                toast(activity, "Item #" + g.optInt("index") + " belum masuk: tas penuh, kosongkan slot (jual/buang item). Akan dicoba lagi otomatis.");
-                                            else if (gr != null && (gr.startsWith("BAG_VERIFY_FAILED") || gr.startsWith("GEAR_ADD_FAULTED")))
-                                                toast(activity, "Item #" + g.optInt("index") + " belum masuk tas: " + gr);
+                                            if (gr != null && (gr.startsWith("NOTICE_FAULTED") || gr.startsWith("GAME_SYMBOL_MISSING") || gr.startsWith("BRIDGE_")))
+                                                toast(activity, "Item #" + g.optInt("index") + " belum masuk Pesan: " + gr);
                                             gearRetryNotBeforeMs = android.os.SystemClock.elapsedRealtime() + GEAR_RETRY_COOLDOWN_MS;   // v1.3.6
                                             result = "GEAR_DEFERRED|" + gr; stop = true; break;
                                         }

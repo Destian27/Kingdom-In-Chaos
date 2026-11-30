@@ -1,0 +1,1 @@
+v1.3.8 - Hadiah item masuk panel Pesan (pemain menekan Klaim sendiri), tidak langsung ke tas; uji crash tetap berlaku; verifikasi isi tas dari v1.3.7

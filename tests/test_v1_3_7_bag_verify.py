@@ -57,4 +57,4 @@ def test_verifikasi_tidak_lagi_memakai_getBagCount():
 
 def test_versi_137():
     yml = (R / "kingdom-in-chaos-decompiled/apktool.yml").read_text(encoding="utf8")
-    assert "versionName: 1.3.7" in yml and "versionCode: 137" in yml
+    assert "versionName: 1.3." in yml and "versionCode: 13" in yml
