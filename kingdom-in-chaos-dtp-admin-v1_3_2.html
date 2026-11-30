@@ -337,6 +337,13 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
       <label for="mailReason">Alasan pengiriman (wajib)</label><input id="mailReason" maxlength="500" placeholder="Contoh: hadiah event mingguan">
       <button class="full" id="btnSendPlayerMail">Kirim Surat ke Kotak Surat Pemain</button>
       <div class="bossActionMsg" id="playerMailStatus" role="status"></div>
+      <div class="gearBox" style="border-color:#f3c0c0;background:#fff7f7">
+        <p class="sectionTitle" style="font-size:15px">Hapus Semua Perlengkapan Pemain</p>
+        <p class="mini">Menghapus SEMUA perlengkapan di tas pemain yang dipilih di atas. Perlengkapan yang sedang dipakai hero TIDAK dihapus. Permanen. Berjalan saat game pemain online (sekitar 20 detik).</p>
+        <label for="clearGearReason">Alasan (wajib)</label><input id="clearGearReason" maxlength="500" placeholder="Contoh: bersihkan item rusak">
+        <button type="button" class="danger full" id="btnClearGear" style="margin-top:10px">Hapus Semua Perlengkapan (Tas)</button>
+        <div class="bossActionMsg" id="clearGearStatus" role="status"></div>
+      </div>
       <div class="detailBlock"><p class="sectionTitle">Riwayat Surat</p>
         <div class="toolbar"><button class="ghost" id="btnPlayerMailRefresh">Muat ulang Surat</button></div>
         <div class="tableWrap"><table style="min-width:850px"><thead><tr><th>Penerima</th><th>Judul</th><th>Hadiah</th><th>Dikirim</th><th>Status</th></tr></thead><tbody id="playerMailRows"><tr><td colspan="5">Belum dimuat.</td></tr></tbody></table></div>
@@ -1209,6 +1216,7 @@ async function loadPlayerMail() {
     const mails = await gameAdminRequest("list_player_mail");
     rows.innerHTML = mails.length ? mails.map(m => {
       const r = m.reward_config || {};
+      if (r.clear_gear) return `<tr><td>${escapeHtml(m.player_uuid && playersCache.find(x => x.player_uuid === m.player_uuid) ? (playersCache.find(x => x.player_uuid === m.player_uuid).nickname || "Pemain") + " (ID " + playersCache.find(x => x.player_uuid === m.player_uuid).player_id + ")" : m.recipient_email)}</td><td>${escapeHtml(m.subject)}</td><td>Hapus semua perlengkapan di tas</td><td>${escapeHtml(formatDate(m.created_at))}</td><td>${m.claimed_at ? "Sudah dijalankan<br>"+escapeHtml(formatDate(m.claimed_at)) : "Menunggu pemain online"}</td></tr>`;
       let reward = `Mata Event ${r.event_eyes||0} • Kristal ${r.crystals||0} • Koin ${r.coins||0} • Goblin ${r.goblin_coins||0} • Daging ${r.meat||0}`;
       if (Array.isArray(r.gear) && r.gear.length) reward += " • Item: " + r.gear.map(g => `${gearName(g.index)} (${qualityLabel(g.quality, g.index)}) x${g.count}`).join(", ");
       const pl = playersCache.find(x => x.player_uuid === m.player_uuid);
@@ -1218,6 +1226,24 @@ async function loadPlayerMail() {
   } catch (e) { rows.innerHTML = `<tr><td colspan="5">${escapeHtml(e.message)}</td></tr>`; }
 }
 admin$("btnPlayerMailRefresh").onclick = loadPlayerMail;
+admin$("btnClearGear").onclick = async () => {
+  const st = admin$("clearGearStatus"), btn = admin$("btnClearGear");
+  const manualId = admin$("mailPlayerId").value.trim();
+  if (!mailPickedUuid && !/^\d{1,18}$/.test(manualId)) { st.textContent = "Pilih pemain dari daftar atau isi ID pemain dulu."; return; }
+  const reason = admin$("clearGearReason").value.trim();
+  if (reason.length < 4) { st.textContent = "Alasan wajib diisi (minimal 4 karakter)."; return; }
+  const p = playersCache.find(x => x.player_uuid === mailPickedUuid);
+  const label = p ? `${p.nickname || p.google_name || "Pemain"} (ID ${p.player_id})` : `ID ${manualId}`;
+  if (!confirm(`Hapus SEMUA perlengkapan di tas ${label}?\nYang sedang dipakai hero tidak dihapus. Tindakan ini permanen.`)) return;
+  btn.disabled = true; st.textContent = "Mengirim perintah...";
+  try {
+    const data = await gameAdminRequest("clear_player_gear", { ...(mailPickedUuid ? { player_uuid: mailPickedUuid } : { player_id: manualId }), reason });
+    st.textContent = `Perintah untuk ${data.player.nickname || data.player.player_id} terkirim. Dijalankan otomatis saat game pemain online (sekitar 20 detik).`;
+    admin$("clearGearReason").value = "";
+    await loadPlayerMail(); refreshActivityQuietly();
+  } catch (e) { st.textContent = e.message; }
+  finally { btn.disabled = false; }
+};
 admin$("btnSendPlayerMail").onclick = async () => {
   const btn = admin$("btnSendPlayerMail"), status = admin$("playerMailStatus");
   const manualId = admin$("mailPlayerId").value.trim();

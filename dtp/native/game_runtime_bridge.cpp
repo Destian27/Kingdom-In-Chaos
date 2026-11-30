@@ -935,6 +935,63 @@ void addGearBody(void* arg) {
 }
 }  // namespace
 
+// ---------------------------------------------------------------------------------------------
+// v1.3.2: hapus SEMUA perlengkapan di tas. Perlengkapan yang dipakai hero tersimpan terpisah (getHeroGearInfo),
+// jadi tidak ikut tersentuh. Alur: getBagCount() -> getGearInfoFromBag(vector&) (salinan isi tas) -> untuk tiap
+// elemen removeGearInfoFromBag(elemen), masing-masing dibungkus runGuarded agar satu item rusak tidak menghentikan
+// semuanya. Ukuran elemen = (end-begin)/getBagCount().
+// BELUM DIUJI di perangkat; tanda tangan getGearInfoFromBag/removeGearInfoFromBag diambil dari nama simbol.
+// ---------------------------------------------------------------------------------------------
+namespace {
+struct RawVec { void* begin; void* end; void* cap; };
+using GetBagCountFn = int (*)(void* udm);
+using GetBagGearsFn = void* (*)(void* udm, RawVec* out);
+using RemoveGearFn = bool (*)(void* udm, const void* gearInfo);
+struct ClearBagJob {
+    GetBagCountFn count; GetBagGearsFn getBag; RemoveGearFn remove;
+    void* udm; RawVec vec; int bagCount; int stride; int removed; int failed;
+    unsigned char* target;
+};
+void clearBagSnapshotBody(void* arg) {
+    ClearBagJob* job = static_cast<ClearBagJob*>(arg);
+    job->bagCount = job->count(job->udm);
+    memset(&job->vec, 0, sizeof(job->vec));
+    job->getBag(job->udm, &job->vec);
+}
+void clearBagRemoveBody(void* arg) {
+    ClearBagJob* job = static_cast<ClearBagJob*>(arg);
+    if (job->remove(job->udm, job->target)) job->removed++; else job->failed++;
+}
+}  // namespace
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_clearBagGearNative(JNIEnv* env, jclass) {
+    void* game = loadGameLibrary();
+    if (!game) return result(env, "GAME_LIBRARY_NOT_LOADED");
+    GetUserDataManager getUdm = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
+    ClearBagJob job{};
+    job.count = reinterpret_cast<GetBagCountFn>(symbol(game, "_ZN15UserDataManager11getBagCountEv"));
+    job.getBag = reinterpret_cast<GetBagGearsFn>(symbol(game, "_ZN15UserDataManager18getGearInfoFromBagERSt6vectorI8GearInfoSaIS1_EE"));
+    job.remove = reinterpret_cast<RemoveGearFn>(symbol(game, "_ZN15UserDataManager21removeGearInfoFromBagERK8GearInfo"));
+    if (!getUdm || !job.count || !job.getBag || !job.remove) return result(env, "GAME_SYMBOL_MISSING|clear_bag_unavailable");
+    job.udm = getUdm();
+    if (!job.udm) return result(env, "GAME_STATE_NOT_READY|udm_null");
+    if (!runGuarded(clearBagSnapshotBody, &job)) return result(env, "GEAR_CLEAR_FAULTED|snapshot");
+    if (job.bagCount <= 0 || job.vec.begin == nullptr) return result(env, "OK|removed=0;failed=0;bag_empty");
+    long bytes = static_cast<unsigned char*>(job.vec.end) - static_cast<unsigned char*>(job.vec.begin);
+    if (bytes <= 0 || bytes % job.bagCount != 0) return result(env, "BAG_LAYOUT_UNKNOWN|size_mismatch");
+    job.stride = static_cast<int>(bytes / job.bagCount);
+    if (job.stride < 8 || job.stride > 128) return result(env, "BAG_LAYOUT_UNKNOWN|stride");
+    int faulted = 0;
+    for (int i = 0; i < job.bagCount; i++) {
+        job.target = static_cast<unsigned char*>(job.vec.begin) + static_cast<long>(i) * job.stride;
+        if (!runGuarded(clearBagRemoveBody, &job)) { faulted++; job.failed++; }
+    }
+    char text[96];
+    snprintf(text, sizeof(text), "OK|removed=%d;failed=%d;faulted=%d", job.removed, job.failed, faulted);
+    return result(env, text);
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNative(
         JNIEnv* env, jclass, jint index, jint quality) {

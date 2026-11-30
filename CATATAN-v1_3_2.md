@@ -16,3 +16,13 @@ Crash: UIArmoryLayer::showBagGears -> SortGearInfos -> CompareGearByPart, null p
 - game_runtime_bridge.cpp: item hasil generatingGearByIndex ditolak bila getIntFromGearInfo = 0 (GEAR_INVALID), baik jalur Pesan maupun jalur langsung ke tas.
 - NativeGameRuntimeSync.java: jalur langsung ke tas HANYA bila jembatan Pesan tidak ada (bukan setelah NOTICE_FAULTED); item tidak valid dilewati, tidak diulang tiap detik.
 BELUM DIKOMPILASI / DIUJI. Item kosong yang SUDAH ada di tas tidak hilang oleh patch ini.
+
+## Hapus semua perlengkapan pemain (bukan yang dipakai)
+Admin > Surat > kotak merah "Hapus Semua Perlengkapan Pemain": pilih pemain (daftar/ID), isi alasan, konfirmasi.
+- game-admin v1_3_2.ts: aksi `clear_player_gear` = surat khusus `{clear_gear:1}` (tercatat di Riwayat Surat + aktivitas admin).
+- player-function v1_3_2.ts: surat `clear_gear` diklaim otomatis (seperti surat item). SQL tidak berubah (kunci tak dikenal diabaikan; salinan v1_3_2 hanya ganti nama).
+- APK: `NativeGameRuntimeSync` menjalankan `clearBagGear()` sebelum item baru; native `clearBagGearNative` = getBagCount ->
+  getGearInfoFromBag -> removeGearInfoFromBag per elemen (tiap item dibungkus runGuarded). Hasil log: `OK|removed=N;failed=M;faulted=K`.
+- Perlengkapan yang dipakai hero tersimpan terpisah (getHeroGearInfo), jadi tidak ikut terhapus — ASUMSI dari nama simbol, belum diuji.
+- Urutan deploy: TS game-admin v1_3_2, TS player v1_3_2, admin v1_3_2, build APK. BELUM DIKOMPILASI/DIUJI (TS & HTML hanya cek sintaks).
+- Item rusak yang membuat Perlengkapan crash mungkin gagal dihapus (failed>0): removeGearInfoFromBag bisa menabrak item kosong; bila begitu, hasilnya terlihat di log.

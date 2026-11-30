@@ -107,7 +107,8 @@ final class NativeGameRuntimeSync {
         int meat = safeReward(rewards, "meat");
         int eyes = safeReward(rewards, "event_eyes");
         org.json.JSONArray gear = sanitizeGear(rewards.optJSONArray("gear"));
-        if (coins == 0 && crystals == 0 && goblin == 0 && meat == 0 && eyes == 0 && gear.length() == 0) return false;
+        boolean clearGear = rewards.optInt("clear_gear", 0) == 1;
+        if (coins == 0 && crystals == 0 && goblin == 0 && meat == 0 && eyes == 0 && gear.length() == 0 && !clearGear) return false;
 
         Context app = context.getApplicationContext();
         SharedPreferences prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -126,6 +127,8 @@ final class NativeGameRuntimeSync {
             // v1.1.2: item peralatan + penghitung unit yang sudah masuk tas (anti-ganda saat retry).
             record.put("gear", gear);
             record.put("gear_done", 0);
+            record.put("clear_gear", clearGear);   // v1.3.2: hapus semua perlengkapan di tas (bukan yang dipakai)
+            record.put("clear_done", false);
         } catch (Exception ignored) { return false; }
         return prefs.edit().putString(pendingKey, record.toString()).commit();
     }
@@ -179,7 +182,8 @@ final class NativeGameRuntimeSync {
         return safeReward(rewards, "coins") > 0 || safeReward(rewards, "crystals") > 0
                 || safeReward(rewards, "goblin_coins") > 0 || safeReward(rewards, "meat") > 0
                 || safeReward(rewards, "event_eyes") > 0
-                || sanitizeGear(rewards.optJSONArray("gear")).length() > 0;
+                || sanitizeGear(rewards.optJSONArray("gear")).length() > 0
+                || rewards.optInt("clear_gear", 0) == 1;
     }
 
     /** v17.14.21: hasil terakhir percobaan memasukkan hadiah ke libgame.so (untuk diagnosis di layar). */
@@ -337,6 +341,16 @@ final class NativeGameRuntimeSync {
                                 }
                             }
                             // v1.1.2: item peralatan, SATU unit per panggilan; jurnal "gear_done" disimpan tiap unit.
+                            // v1.3.2: perintah hapus semua perlengkapan di tas, dijalankan SEBELUM item baru ditambahkan.
+                            if (result != null && result.startsWith("OK|") && record.optBoolean("clear_gear", false)
+                                    && !record.optBoolean("clear_done", false)) {
+                                String cr = NativeGameRuntimeBridge.clearBagGear();
+                                prefs.edit().putString("native_mail_last_result", cr).apply();
+                                if (cr != null && cr.startsWith("OK|")) {
+                                    record.put("clear_done", true);
+                                    prefs.edit().putString(key, record.toString()).commit();
+                                } else { result = "GEAR_DEFERRED|" + cr; }
+                            }
                             if (result != null && result.startsWith("OK|")) {
                                 org.json.JSONArray gear = record.optJSONArray("gear");
                                 int done = record.optInt("gear_done", 0), seen = 0;
