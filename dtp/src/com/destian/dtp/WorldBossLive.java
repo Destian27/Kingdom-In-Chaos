@@ -8,21 +8,20 @@ import org.json.JSONObject;
 import java.io.IOException;
 
 /**
- * v1.2.3: BOS DUNIA - damage langsung dari karakter.
+ * v1.4.2: BOS DUNIA - damage dihitung di perangkat, dikirim ke server SEKALI saja di akhir pertarungan.
  *
- * Hook native (game_runtime_bridge.cpp) menjumlahkan damage akhir tiap pukulan ke bos dunia. Kelas ini membacanya
- * tiap ~1 detik dan mengirimnya ke server (aksi wb_hit) sehingga HP bos turun SEKETIKA, bukan menunggu pertarungan
- * selesai. Balasan server juga dipakai untuk mematikan bos di game bila HP server sudah 0, atau bila admin mengganti /
- * mengakhiri pertarungan (bos langsung mati dan layar hasil muncul).
+ * Hook native (game_runtime_bridge.cpp) menjumlahkan damage akhir tiap pukulan ke bos dunia. Kelas ini hanya
+ * mengumpulkannya di perangkat (tiap ~1 detik dipindah dari penghitung native ke memori, TANPA mengirim apa pun ke
+ * server). HP bos di server TIDAK lagi diubah tiap saat; hanya saat game mengirim hasil pertarungan (semua karakter
+ * mati ATAU bos mati) total damage dikirim satu kali (wb_hit final) dan server menyimpan sisa HP terakhir.
  *
- * Skor game hanya Poin (peringkat); HP bos TIDAK lagi diambil dari skor selama damage langsung aktif.
+ * Skor game hanya Poin (peringkat).
  */
 final class WorldBossLive {
     private static final String TAG = "KicWbLive";
     private static final String KEYS = "alchemist,beholder,centaur";
     private static final long TICK_MS = 1000L;
     private static final long MAX_ARMED_MS = 100L * 60L * 1000L;
-    private static final int MAX_FAILURES = 6;
 
     private static final Object STATE = new Object();
     private static final Object TICK = new Object();
@@ -31,8 +30,6 @@ final class WorldBossLive {
     private static volatile String ticket = "";
     private static volatile long armedAt;
     private static long pending;
-    private static int failures;
-    private static int idleTicks;
     private static boolean sentAny;
 
     private WorldBossLive() { }
@@ -54,8 +51,6 @@ final class WorldBossLive {
             ticket = newTicket;
             armedAt = System.currentTimeMillis();
             pending = 0L;
-            failures = 0;
-            idleTicks = 0;
             sentAny = false;
             armed = true;
             final String mine = newTicket;
@@ -70,8 +65,8 @@ final class WorldBossLive {
     }
 
     /**
-     * Akhir pertarungan (game mengirim hasil): kirim sisa damage, lalu matikan penghitung. Dipanggil SEBELUM hasil/skor
-     * diteruskan ke server supaya HP bos sudah memuat seluruh damage.
+     * Akhir pertarungan (game mengirim hasil: karakter mati atau bos mati): kirim TOTAL damage satu kali, lalu matikan
+     * penghitung. Dipanggil SEBELUM hasil/skor diteruskan ke server supaya HP bos terakhir sudah tersimpan.
      */
     static void finish() {
         if (!armed) return;
@@ -83,7 +78,7 @@ final class WorldBossLive {
         synchronized (TICK) {
             try {
                 pending += NativeGameRuntimeBridge.wbTakeDamage();
-                // v1.4.0: kiriman AKHIR selalu dikirim (walau damage 0): server menutup tiket, memulai jeda serang ulang
+                // v1.4.2: ini SATU-SATUNYA kiriman damage ke server. Selalu dikirim (walau damage 0): server menutup tiket, memulai jeda serang ulang
                 // dan mengembalikan sisa HP bos (final_pct: mis. 67 bila semua karakter mati saat bos 67%, 0 bila bos mati).
                 try {
                     send(pending, true);
@@ -106,40 +101,24 @@ final class WorldBossLive {
         if (t != null && t != Thread.currentThread()) t.interrupt();
     }
 
+    /** Hanya memindahkan damage dari penghitung native ke memori (mencegah luapan); TIDAK ada kiriman ke server. */
     private static void loop(String mine) {
         while (armed && mine.equals(ticket)) {
             try { Thread.sleep(TICK_MS); } catch (InterruptedException e) { return; }
             if (!armed || !mine.equals(ticket)) return;
-            if (System.currentTimeMillis() - armedAt > MAX_ARMED_MS) {
-                synchronized (STATE) { armed = false; }
-                NativeGameRuntimeBridge.wbDisarm();
-                return;
-            }
+            if (System.currentTimeMillis() - armedAt > MAX_ARMED_MS) return; // berhenti menghitung; finish() tetap mengirim
             synchronized (TICK) {
                 if (!armed || !mine.equals(ticket)) return;
                 try {
                     pending += NativeGameRuntimeBridge.wbTakeDamage();
-                    // Tanpa damage baru: tetap tanya server tiap 2 detik (bos bisa sudah dikalahkan pemain lain / admin).
-                    if (pending <= 0L && ++idleTicks < 2) continue;
-                    idleTicks = 0;
-                    send(pending, false);
-                    pending = 0L;
-                    failures = 0;
-                } catch (IOException e) {
-                    if (++failures >= MAX_FAILURES) {
-                        Log.w(TAG, "Server tidak menjawab " + failures + "x, damage langsung dihentikan: " + e.getMessage());
-                        synchronized (STATE) { armed = false; }
-                        NativeGameRuntimeBridge.wbDisarm();
-                        return;
-                    }
                 } catch (Throwable e) {
-                    Log.w(TAG, "wb_hit galat: " + e);
+                    Log.w(TAG, "wbTakeDamage galat: " + e);
                 }
             }
         }
     }
 
-    /** Mengirim damage ke server (0 = hanya membaca keadaan) dan menerapkan jawabannya ke game. */
+    /** Mengirim total damage akhir ke server dan menerapkan jawabannya ke game. */
     private static void send(long damage, boolean last) throws IOException {
         DtpApp app = DtpApp.getInstance();
         if (app == null) throw new IOException("Aplikasi belum siap.");

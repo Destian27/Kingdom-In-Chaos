@@ -263,13 +263,13 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
   </div>
 </section>
   <section class="page hide" id="page-pemain">
-    <div class="safeNote">Dashboard memakai sesi admin utama. Hadiah (Koin, Kristal, Koin Goblin, Mata Event, Daging) dikirim lewat tombol Kirim Surat dan masuk OTOMATIS ke saldo game pemain begitu game pemain terbuka dan online (sekitar 20 detik) — pemain tidak perlu menekan Klaim. Kode hadiah dimasukkan pemain lewat tombol Kode Hadiah di Toko.</div>
+    <div class="safeNote">Dashboard memakai sesi admin utama. Hadiah (Koin, Kristal, Koin Goblin, Mata Event, Daging) dikirim lewat tombol Kirim Surat dan masuk OTOMATIS ke saldo game pemain begitu game pemain terbuka dan online (biasanya dalam beberapa detik) — pemain tidak perlu menekan Klaim. Kode hadiah dimasukkan pemain lewat tombol Kode Hadiah di Toko.</div>
     <div class="card" id="googlePlayersAdminCard">
       <p class="sectionTitle">Semua Pemain — Google Auth</p>
       <p class="mini">Daftar otomatis dari akun Google terverifikasi. Tidak perlu mencari pemain satu per satu. Email, avatar Google, ID pemain, nickname, Koin, DM, dan daging ditampilkan di sini.</p>
       <div class="stats" id="playerStats"></div>
       <div class="toolbar"><button id="btnGooglePlayersRefresh">Muat ulang</button><input id="playerSearch" type="search" placeholder="Cari nama / ID / email" aria-label="Cari pemain" style="flex:2;min-width:160px"><select id="playerSort" aria-label="Urutkan" style="flex:1;min-width:130px;padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit"><option value="id">Urut ID</option><option value="coins">Koin terbanyak</option><option value="crystals">DM terbanyak</option><option value="recent">Terakhir aktif</option></select><span class="mini" id="googlePlayersStatus" role="status">Menunggu sesi admin utama...</span><span class="mini" id="googleRealtimeStatus">Realtime: menghubungkan...</span></div>
-      <div class="tableWrap"><table style="min-width:980px"><thead><tr><th>No</th><th>Nama</th><th>ID</th><th>Koin</th><th>DM</th><th>Goblin</th><th>Daging</th><th>Email Google</th><th>Status</th><th>Aksi</th></tr></thead><tbody id="googlePlayerRows"><tr><td colspan="10">Memuat pemain...</td></tr></tbody></table></div>
+      <div class="tableWrap"><table style="min-width:1040px"><thead><tr><th>No</th><th>Nama</th><th>ID</th><th>Koin</th><th>DM</th><th>Goblin</th><th>Daging</th><th>Mata</th><th>Email Google</th><th>Status</th><th>Aksi</th></tr></thead><tbody id="googlePlayerRows"><tr><td colspan="11">Memuat pemain...</td></tr></tbody></table></div>
       <div class="safeNote" id="googlePlayersNotice">Pemain Google baru akan muncul setelah menyelesaikan tahap 2 (nickname dan ID pemain).</div>
     </div>
   </section>
@@ -300,7 +300,7 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
     </div></section>
   <section class="page hide" id="page-surat"><div class="card" id="playerMailAdminCard">
       <p class="sectionTitle">Surat Hadiah Pemain</p>
-      <p class="mini">Kirim hadiah ke pemain yang dipilih dari daftar (atau lewat ID pemain). Tidak ada email yang dikirim. Hadiah masuk otomatis ke saldo game saat game pemain online (sekitar 20 detik); bila game sedang tertutup, hadiah masuk saat game dibuka lagi. Surat tanpa hadiah hanya tercatat.</p>
+      <p class="mini">Kirim hadiah ke pemain yang dipilih dari daftar (atau lewat ID pemain). Tidak ada email yang dikirim. Saldo (Koin, Kristal, dll.) masuk otomatis ke game saat pemain online (biasanya dalam beberapa detik). ITEM perlengkapan langsung masuk panel Pesan di game dan siap diklaim pemain; bila game sedang tertutup, semuanya masuk saat game dibuka lagi. Surat tanpa hadiah hanya tercatat.</p>
       <div class="dataGrid">
         <div style="grid-column:1/-1" class="gearBox" id="mailPlayerBox">
           <label for="mailPlayerSearch">Pemain tujuan (semua pemain tampil otomatis)</label>
@@ -339,7 +339,7 @@ pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overfl
       <div class="bossActionMsg" id="playerMailStatus" role="status"></div>
       <div class="gearBox" style="border-color:#f3c0c0;background:#fff7f7">
         <p class="sectionTitle" style="font-size:15px">Hapus Semua Perlengkapan Pemain</p>
-        <p class="mini">Menghapus SEMUA perlengkapan di tas pemain yang dipilih di atas. Perlengkapan yang sedang dipakai hero TIDAK dihapus. Permanen. Berjalan saat game pemain online (sekitar 20 detik).</p>
+        <p class="mini">Menghapus SEMUA perlengkapan di tas pemain yang dipilih di atas. Perlengkapan yang sedang dipakai hero TIDAK dihapus. Permanen. Berjalan saat game pemain online (biasanya dalam beberapa detik).</p>
         <label for="clearGearReason">Alasan (wajib)</label><input id="clearGearReason" maxlength="500" placeholder="Contoh: bersihkan item rusak">
         <button type="button" class="danger full" id="btnClearGear" style="margin-top:10px">Hapus Semua Perlengkapan (Tas)</button>
         <div class="bossActionMsg" id="clearGearStatus" role="status"></div>
@@ -751,9 +751,15 @@ function scheduleActivityRefresh() {
   activityDebounce = setTimeout(() => { activityDebounce = null; loadGoogleActivity().catch(() => {}); }, 700);
 }
 function handleAdminBroadcast(p) {
+  // v1.4.1: APK melapor nasib item surat di panel Pesan -> Riwayat Surat berubah sendiri (tanpa tombol Muat ulang Surat).
+  if (p.resource === "mail_delivery") { loadPlayerMail(true).catch(() => {}); scheduleActivityRefresh(); return; }
   if (p.resource === "wallet" && p.player_uuid && p.wallet) {
     const row = playersCache.find(x => x.player_uuid === p.player_uuid);
     if (row) {
+      // v1.4.3: siaran yang tiba terlambat (lebih tua dari saldo yang sudah tampil) diabaikan.
+      const have = Date.parse(row.native_wallet?.server_received_at || "") || 0;
+      const got = Date.parse(p.wallet?.server_received_at || p.last_seen_at || "") || 0;
+      if (p.stale === true || (have && got && got < have)) return;
       row.native_wallet = Object.assign({}, row.native_wallet || {}, p.wallet);
       if (p.last_seen_at) row.last_seen_at = p.last_seen_at;
       lastWalletFlash = p.changed ? p.player_uuid : null;
@@ -805,7 +811,7 @@ async function openPlayerDashboard() {
   } catch (e) {
     admin$("googlePlayersStatus").textContent = e.message;
     admin$("playerMailStatus").textContent = e.message;
-    admin$("googlePlayerRows").innerHTML = `<tr><td colspan="10">${escapeHtml(e.message)}</td></tr>`;
+    admin$("googlePlayerRows").innerHTML = `<tr><td colspan="11">${escapeHtml(e.message)}</td></tr>`;
   } finally { dashboardLoading = false; }
 }
 
@@ -817,11 +823,14 @@ function safeImageUrl(value) {
 let playersCache = [];
 const fmtNum = v => Number(v || 0).toLocaleString("id-ID");
 function playerWallet(p) {
-  const nativeAt = Date.parse(p.native_wallet?.server_received_at || "") || 0;
-  const cloudAt = Date.parse(p.economy?.updated_at || "") || 0;
-  const useNative = !!p.native_wallet && nativeAt >= cloudAt;
-  const e = useNative ? p.native_wallet : (p.economy || p.native_wallet || {});
-  return e;
+  // v1.4.3: saldo pemain MENGIKUTI GAME. Bila ada pengamatan native, selalu itu yang dipakai (dulu saldo cloud yang
+  // lebih baru ikut menang sehingga angka kadang "kembali" ke nilai lama / tidak berkurang setelah beli).
+  if (p.native_wallet) {
+    const n = Object.assign({}, p.native_wallet);
+    if (n.event_eyes === undefined || n.event_eyes === null) n.event_eyes = p.economy?.event_eyes ?? 0;
+    return n;
+  }
+  return p.economy || {};
 }
 function isOnline(p) { const t = p.last_seen_at ? new Date(p.last_seen_at).getTime() : 0; return !!t && Date.now() - t < 30000; } // v1.1.3: game melapor tiap <=10 dtk
 function renderPlayers() {
@@ -835,14 +844,14 @@ function renderPlayers() {
     : idNum(a) - idNum(b));
   const all = playersCache, online = all.filter(isOnline).length;
   const sum = k => all.reduce((t, p) => t + (Number(playerWallet(p)[k]) || 0), 0);
-  admin$("playerStats").innerHTML = [["Total pemain", all.length], ["Online", online], ["Total Koin", sum("coins")], ["Total DM", sum("crystals")], ["Total Goblin", sum("goblin_coins")]]
+  admin$("playerStats").innerHTML = [["Total pemain", all.length], ["Online", online], ["Total Koin", sum("coins")], ["Total DM", sum("crystals")], ["Total Goblin", sum("goblin_coins")], ["Total Mata", sum("event_eyes")]]
     .map(([l, v]) => `<div class="stat"><b>${fmtNum(v)}</b><span>${l}</span></div>`).join("");
   admin$("googlePlayerRows").innerHTML = list.length ? list.map((p, i) => {
     const e = playerWallet(p);
     const avatar = safeImageUrl(p.avatar_url);
     const avatarHtml = avatar ? `<img src="${escapeHtml(avatar)}" alt="Avatar Google" loading="lazy" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px">` : "";
-    return `<tr${lastWalletFlash && p.player_uuid === lastWalletFlash ? ' class="flashRow"' : ''}><td>${i + 1}</td><td>${avatarHtml}<b>${escapeHtml(p.nickname || p.google_name || "Belum dibuat")}</b></td><td><b>${escapeHtml(p.player_id ?? "-")}</b></td><td class="num">${fmtNum(e.coins)}</td><td class="num"><b>${fmtNum(e.crystals)}</b></td><td class="num">${fmtNum(e.goblin_coins)}</td><td class="num">${fmtNum(e.meat)}/24</td><td>${escapeHtml(p.email || "-")}${p.email_verified ? "" : '<br><span class="mini">Belum terverifikasi</span>'}</td><td>${isOnline(p) ? "<b>Online</b>" : "Terakhir: " + escapeHtml(formatDate(p.last_seen_at))}</td><td><button type="button" class="ghost mailToPlayer" data-uuid="${escapeHtml(p.player_uuid || "")}">Kirim Surat</button> <button type="button" class="danger delPlayerBtn" data-uuid="${escapeHtml(p.player_uuid || "")}">Hapus Akun</button></td></tr>`;
-  }).join("") : `<tr><td colspan="10">${all.length ? "Tidak ada pemain yang cocok dengan pencarian." : "Belum ada pemain Google. Pemain akan tampil otomatis setelah login Google dan menyelesaikan profil."}</td></tr>`;
+    return `<tr${lastWalletFlash && p.player_uuid === lastWalletFlash ? ' class="flashRow"' : ''}><td>${i + 1}</td><td>${avatarHtml}<b>${escapeHtml(p.nickname || p.google_name || "Belum dibuat")}</b></td><td><b>${escapeHtml(p.player_id ?? "-")}</b></td><td class="num">${fmtNum(e.coins)}</td><td class="num"><b>${fmtNum(e.crystals)}</b></td><td class="num">${fmtNum(e.goblin_coins)}</td><td class="num">${fmtNum(e.meat)}/24</td><td class="num">${fmtNum(e.event_eyes)}</td><td>${escapeHtml(p.email || "-")}${p.email_verified ? "" : '<br><span class="mini">Belum terverifikasi</span>'}</td><td>${isOnline(p) ? "<b>Online</b>" : "Terakhir: " + escapeHtml(formatDate(p.last_seen_at))}</td><td><button type="button" class="ghost mailToPlayer" data-uuid="${escapeHtml(p.player_uuid || "")}">Kirim Surat</button> <button type="button" class="danger delPlayerBtn" data-uuid="${escapeHtml(p.player_uuid || "")}">Hapus Akun</button></td></tr>`;
+  }).join("") : `<tr><td colspan="11">${all.length ? "Tidak ada pemain yang cocok dengan pencarian." : "Belum ada pemain Google. Pemain akan tampil otomatis setelah login Google dan menyelesaikan profil."}</td></tr>`;
   if (typeof renderMailPlayers === "function") renderMailPlayers();
   admin$("googlePlayerRows").querySelectorAll(".delPlayerBtn").forEach(btn => btn.onclick = () => {
     const p = playersCache.find(x => x.player_uuid === btn.getAttribute("data-uuid")); if (p) openDeletePlayer(p);
@@ -864,7 +873,7 @@ async function loadGooglePlayers() {
     renderPlayers();
   } catch (e) {
     status.textContent = e.message;
-    admin$("googlePlayerRows").innerHTML = `<tr><td colspan="10">${escapeHtml(e.message)}</td></tr>`;
+    admin$("googlePlayerRows").innerHTML = `<tr><td colspan="11">${escapeHtml(e.message)}</td></tr>`;
   } finally { admin$("btnGooglePlayersRefresh").disabled = false; }
 }
 admin$("playerSearch").addEventListener("input", renderPlayers);
@@ -1230,10 +1239,10 @@ function mailDeliveryHtml(m) {
   if (d.status === "item_rejected") return `<br><b>✗ Item ditolak game</b>${n}${apk}${code}${when}`;
   return `<br><b>… Tertunda</b>${n}${apk}${code}${when}`;
 }
-async function loadPlayerMail() {
+async function loadPlayerMail(quiet) {
   const rows = admin$("playerMailRows");
   if (!rows) return;
-  rows.innerHTML = `<tr><td colspan="5">Memuat Surat...</td></tr>`;
+  if (quiet !== true) rows.innerHTML = `<tr><td colspan="5">Memuat Surat...</td></tr>`;   // v1.4.1: muat ulang senyap saat status berubah
   try {
     const mails = await gameAdminRequest("list_player_mail");
     rows.innerHTML = mails.length ? mails.map(m => {
@@ -1260,7 +1269,7 @@ admin$("btnClearGear").onclick = async () => {
   btn.disabled = true; st.textContent = "Mengirim perintah...";
   try {
     const data = await gameAdminRequest("clear_player_gear", { ...(mailPickedUuid ? { player_uuid: mailPickedUuid } : { player_id: manualId }), reason });
-    st.textContent = `Perintah untuk ${data.player.nickname || data.player.player_id} terkirim. Dijalankan otomatis saat game pemain online (sekitar 20 detik).`;
+    st.textContent = `Perintah untuk ${data.player.nickname || data.player.player_id} terkirim. Dijalankan otomatis saat game pemain online (biasanya dalam beberapa detik).`;
     admin$("clearGearReason").value = "";
     await loadPlayerMail(); refreshActivityQuietly();
   } catch (e) { st.textContent = e.message; }
@@ -1289,8 +1298,8 @@ admin$("btnSendPlayerMail").onclick = async () => {
     });
     status.textContent = data.has_reward
       ? (mailGearSent
-          ? `Surat untuk ${data.player.nickname || data.player.player_id} terkirim. Saldo masuk otomatis; ITEM masuk panel Pesan game (pemain menekan Klaim). Cek kolom Status di Riwayat Surat: "✓ Masuk Pesan game" muncul setelah game melaporkan.`
-          : `Hadiah untuk ${data.player.nickname || data.player.player_id} terkirim. Masuk otomatis ke saldo game saat game pemain online (sekitar 20 detik).`)
+          ? `Surat untuk ${data.player.nickname || data.player.player_id} terkirim. Saldo masuk otomatis; ITEM masuk panel Pesan game dalam beberapa detik (pemain buka Pesan lalu tekan Klaim; bila panel Pesan sedang terbuka, tutup lalu buka lagi). Kolom Status di Riwayat Surat berubah sendiri menjadi "✓ Masuk Pesan game" begitu game pemain melapor.`
+          : `Hadiah untuk ${data.player.nickname || data.player.player_id} terkirim. Masuk otomatis ke saldo game saat game pemain online (biasanya dalam beberapa detik).`)
       : `Surat untuk ${data.player.nickname || data.player.player_id} tercatat (tanpa hadiah).`;
     admin$("mailMessage").value = ""; admin$("mailReason").value = "";
     mailGear = []; renderGearList();

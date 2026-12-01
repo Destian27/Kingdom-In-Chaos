@@ -1,0 +1,1 @@
+v1.4.1 - Item Surat admin -> panel Pesan game: status JUJUR (tidak lagi "masuk" bila game menolak/tidak menyimpan), laporan akhir tidak terbuang, Riwayat Surat admin berubah otomatis; teks "20 detik" diperbaiki. SQL tidak berubah (pakai v1_4_0).

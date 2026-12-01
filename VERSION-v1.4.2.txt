@@ -1,0 +1,1 @@
+v1.4.2 - Bos Dunia: HP bos TIDAK lagi dikirim ke server tiap detik; damage dikumpulkan di perangkat dan dikirim SEKALI saat karakter mati atau bos mati (sisa HP terakhir). SQL: pakai v1_4_2.

@@ -154,14 +154,20 @@ public final class PlayerBackend {
         return requestSavedAccount("report_mail_delivery", body);
     }
 
-    /** Uploads a read-only observation of the current native game wallet. */
-    public JSONObject syncNativeWallet(int coins, int crystals, int goblinCoins, int meat) throws IOException {
+    /**
+     * Uploads a read-only observation of the current native game wallet.
+     * v1.4.3: + Mata Event dan nomor urut pengamatan (seq, naik terus). Server membuang pengamatan yang lebih TUA dari yang
+     * sudah tersimpan, jadi laporan yang tiba terlambat / tidak berurutan tidak lagi mengembalikan saldo lama.
+     */
+    public JSONObject syncNativeWallet(int coins, int crystals, int goblinCoins, int meat, int eyes, long seq) throws IOException {
         JSONObject body = new JSONObject();
         try {
             body.put("coins", coins);
             body.put("crystals", crystals);
             body.put("goblin_coins", goblinCoins);
             body.put("meat", meat);
+            body.put("event_eyes", Math.max(0, eyes));
+            body.put("seq", seq);
         } catch (JSONException e) {
             throw new IOException("Tidak dapat menyiapkan sinkronisasi saldo game.", e);
         }
@@ -194,6 +200,17 @@ public final class PlayerBackend {
     public JSONObject worldBoss(String action, JSONObject params) throws IOException {
         if (action == null || !action.matches("wb_[a-z_]{3,16}")) throw new IOException("Aksi Bos Dunia tidak valid.");
         return requestSavedAccount(action, params == null ? new JSONObject() : params);
+    }
+
+    /**
+     * v1.4.4: Bos Dunia BACA-SAJA tanpa login (aksi server wb_public). Dipakai saat pemain belum masuk supaya layar Tantangan Bos
+     * menampilkan bos yang dipilih admin, bukan bos bawaan. action: wb_info | wb_time | wb_state | wb_realtime | wb_rank_info.
+     */
+    public JSONObject worldBossPublic(String action, JSONObject params) throws IOException {
+        if (action == null || !action.matches("wb_(info|time|state|realtime|rank_info)")) throw new IOException("Aksi Bos Dunia tidak valid.");
+        JSONObject body = new JSONObject();
+        try { body.put("wb", action); } catch (JSONException e) { throw new IOException("Tidak dapat menyiapkan permintaan.", e); }
+        return playerRequest("wb_public", body, ANON_KEY);
     }
 
     /**

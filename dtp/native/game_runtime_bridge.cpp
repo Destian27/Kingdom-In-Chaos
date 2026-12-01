@@ -1465,6 +1465,9 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addNoticeNative(JNIEnv* env, jclass
 // ---------------------------------------------------------------------------------------------
 namespace {
 using GetIntFromGearFn = int (*)(void* userDataManager, const void* gearInfo);
+// v1.4.1: UserDataManager::getGearInfoFromInt(int) mengembalikan GearInfo (96 byte) lewat penunjuk keluaran (ABI ARM: r0=hasil, r1=this, r2=int).
+using GetGearFromIntFn = void (*)(void* outGearInfo, void* userDataManager, int value);
+using IsNoticesEmptyFn = bool (*)(void* self);
 struct GearNoticeJob {
     GenerateGearFn generate;
     GetIntFromGearFn toInt;
@@ -1480,6 +1483,12 @@ struct GearNoticeJob {
     int invalid;   // v1.3.2: 1 = hasil generatingGearByIndex tidak valid, JANGAN dimasukkan ke Pesan/tas
     GearProbe probe;      // v1.3.7: uji crash yang sama dengan jalur tas (item rusak tidak boleh sampai ke tombol Klaim)
     bool checkProbe;
+    // v1.4.1: pastikan entri BENAR-BENAR tersimpan di panel Pesan (addNotices menolak diam-diam bila int item tidak lolos).
+    GetGearFromIntFn fromInt;   // decode int -> GearInfo (sama seperti yang dipakai addNotices untuk memvalidasi)
+    IsNoticesEmptyFn emptyFn;   // NoticesManager::isNoticesEmpty() = pickAllNotices(vec,1) kosong?
+    int roundTripBad;           // 1 = decode(int) != item asal (bit-field tidak muat) -> addNotices akan menolak
+    int emptyBefore;            // -1 tak terbaca, 0/1
+    int emptyAfter;             // -1 tak terbaca, 0/1
 };
 void addGearNoticeBody(void* arg) {
     GearNoticeJob* job = static_cast<GearNoticeJob*>(arg);
@@ -1500,6 +1509,21 @@ void addGearNoticeBody(void* arg) {
         usable = true;
     }
     if (!usable) { job->invalid = 1; return; }
+    // v1.4.1: NoticesManager::addNotices (jenis 6) memecah int kembali dengan getGearInfoFromInt lalu mencari GearData/GearSkillData.
+    // Bila int hasil encode tidak bisa kembali ke item yang sama (bit-field 7 bit skill / 4 bit atribut meluap), addNotices KELUAR
+    // TANPA menyimpan apa pun - dan sebelumnya APK tetap melapor "delivered". Uji bolak-balik yang sama dilakukan di sini.
+    if (job->fromInt) {
+        alignas(8) unsigned char back[96];
+        memset(back, 0, sizeof(back));
+        job->fromInt(back, job->udm, job->gearInt);
+        // Hanya dua nilai yang divalidasi addNotices: id item (+0 -> GearData) dan id skill (+8 -> GearSkillData). Bidang lain
+        // sengaja tidak dibandingkan agar item yang tadinya lolos tidak mendadak ditolak.
+        int idA = 0, idB = 0, skA = 0, skB = 0;
+        memcpy(&idA, job->info, 4);     memcpy(&idB, back, 4);
+        memcpy(&skA, job->info + 8, 4); memcpy(&skB, back + 8, 4);
+        if (idA != idB || skA != skB) { job->roundTripBad = 1; return; }
+    }
+    if (job->emptyFn) job->emptyBefore = job->emptyFn(job->mgr) ? 1 : 0;
     NoticeRaw notice;
     notice.seq = 0;
     notice.type = 4;
@@ -1509,10 +1533,10 @@ void addGearNoticeBody(void* arg) {
     notice.ve = nullptr;
     notice.vc = nullptr;
     job->addNotice(job->mgr, &notice);
+    if (job->emptyFn) job->emptyAfter = job->emptyFn(job->mgr) ? 1 : 0;
 }
 // v1.3.9: baca-balik DIAGNOSTIK setelah entri ditulis: NoticesManager::isNoticesEmpty() seharusnya false.
 // Tidak mengubah alur (arti nilai ini belum diuji di perangkat); hanya dicantumkan di hasil: empty_after=0/1/-1(tak terbaca).
-using IsNoticesEmptyFn = bool (*)(void* self);
 struct EmptyProbeJob { IsNoticesEmptyFn fn; void* mgr; int value; };
 void emptyProbeBody(void* arg) {
     EmptyProbeJob* j = static_cast<EmptyProbeJob*>(arg);
@@ -1544,6 +1568,9 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative(
     if (!job.gdm || !job.udm || !job.mgr) return result(env, "GAME_STATE_NOT_READY|gear_notice_managers_null");
     job.index = index;
     job.quality = quality;
+    job.fromInt = reinterpret_cast<GetGearFromIntFn>(symbol(game, "_ZN15UserDataManager18getGearInfoFromIntEi"));   // v1.4.1 (null = lewati uji bolak-balik)
+    job.emptyFn = reinterpret_cast<IsNoticesEmptyFn>(symbol(game, "_ZN14NoticesManager14isNoticesEmptyEv"));       // v1.4.1 (null = lewati uji tersimpan)
+    job.roundTripBad = 0; job.emptyBefore = -1; job.emptyAfter = -1;
     loadGearProbe(game, &job.probe);
     ensureGearShield(game);
     const bool probeUnavailable = !gearProbeReliable() && g_shieldTried >= 6;
@@ -1555,6 +1582,11 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative(
                                          : "GEAR_GENERATE_FAULTED|invalid_index_or_not_ready");
     }
     if (job.invalid) return result(env, "GEAR_INVALID|generated_item_empty");
+    // v1.4.1: item ditolak SEBELUM ditulis ke Pesan karena int-nya tidak bisa kembali ke item yang sama (addNotices akan membuangnya diam-diam).
+    if (job.roundTripBad) return result(env, "GEAR_INVALID|int_roundtrip_mismatch");
+    // v1.4.1: Pesan kosong sebelum DAN sesudah addNotices = tidak ada yang tersimpan. Jangan dilaporkan sebagai masuk; Java mengulang
+    // (kode bukan OK/GEAR_INVALID => dianggap tertunda) dan admin melihat alasannya di Riwayat Surat.
+    if (job.emptyBefore == 1 && job.emptyAfter == 1) return result(env, "NOTICE_NOT_STORED|add_notices_rejected");
     int emptyAfter = -1;
     IsNoticesEmptyFn isEmptyFn = reinterpret_cast<IsNoticesEmptyFn>(symbol(game, "_ZN14NoticesManager14isNoticesEmptyEv"));
     if (isEmptyFn) {

@@ -1,0 +1,1852 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin Kingdom In Chaos DTP — v1.1.8</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--blue:#1d4ed8;--blue-d:#1e3a8a;--blue-l:#eff6ff;--line:#cfdcf5;--ink:#0f1f45;--mute:#5b6b8f;--red:#b42318;--ok:#067647}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--ink);font:15px/1.5 "Plus Jakarta Sans",system-ui,sans-serif}
+.wrap{max-width:520px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:22px;font-weight:800;margin:8px 0 2px;color:var(--blue-d)}
+.sub{color:var(--mute);margin:0 0 20px}
+.card{border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px;background:#fff}
+label{display:block;font-weight:600;margin:12px 0 6px}
+input,textarea{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;color:var(--ink);background:#fff}
+input:focus,textarea:focus,button:focus-visible{outline:3px solid #93b4ff;outline-offset:1px}
+textarea{min-height:84px;resize:vertical}
+button{font:inherit;font-weight:600;border-radius:8px;border:1px solid var(--blue);background:var(--blue);color:#fff;padding:11px 16px;cursor:pointer}
+button.ghost{background:#fff;color:var(--blue)}
+button:disabled{opacity:.55;cursor:wait}
+.full{width:100%;margin-top:16px}
+.err{color:var(--red);min-height:20px;margin-top:10px;font-weight:600}
+.status{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--blue-l);border-color:var(--line)}
+.status b{font-size:18px;display:block}
+.status.on{background:var(--blue);color:#fff;border-color:var(--blue)}
+.status.on .mute{color:#dbe7ff}
+.mute{color:var(--mute);font-size:13px}
+.sw{position:relative;width:64px;height:36px;flex:none;padding:0;border-radius:18px;background:#fff;border:2px solid var(--blue)}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:var(--blue);transition:transform .2s}
+.sw[aria-checked=true]::after{transform:translateX(28px)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.chips button{padding:7px 12px;font-size:13px}
+.count{font-size:26px;font-weight:800;color:var(--blue-d);margin-top:4px;font-variant-numeric:tabular-nums}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.dur{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.dur div{text-align:center}.dur input{text-align:center;padding:11px 4px}.dur span{display:block;font-size:13px;color:var(--mute);margin-top:4px}
+.chk{display:flex;gap:8px;align-items:center;font-weight:600;margin-top:14px}.chk input{width:auto}
+.two{display:flex;gap:10px;margin-top:14px}.two button{flex:1}
+.hint{color:var(--mute);font-size:13px;margin-top:10px}
+.hide{display:none}
+/* v1.1.2: perbaiki panel Maintenance muncul di layar login. #shell{display:flex} (spesifisitas id) mengalahkan .hide, jadi harus dipertegas. */
+#shell.hide,.page.hide{display:none!important}
+.gearBox{border:1px solid #cfe0ff;border-radius:12px;padding:12px;margin:12px 0;background:#f7faff}
+.gearBox select,.gearBox input{width:100%}
+.gearRow{display:flex;gap:8px;align-items:center;justify-content:space-between;border:1px solid #d9e4fb;background:#fff;border-radius:10px;padding:8px 10px;margin-top:8px;font-size:14px}
+.gearRow button{padding:6px 10px}
+.qY{color:#b7791f;font-weight:800}.qR{color:#c53030;font-weight:800}
+button.danger{background:#c53030;border-color:#c53030}
+dialog#delPlayerDlg{border:1px solid #f5b5b5;border-radius:14px;max-width:420px;width:92vw;padding:18px}
+dialog#delPlayerDlg::backdrop{background:rgba(0,0,0,.55)}
+dialog#editCodeDlg,dialog#delCodeDlg{border:1px solid #c7d6f2;border-radius:14px;max-width:460px;width:94vw;padding:18px;max-height:92vh;overflow:auto}
+dialog#delCodeDlg{border-color:#f5b5b5}
+dialog#editCodeDlg::backdrop,dialog#delCodeDlg::backdrop{background:rgba(0,0,0,.55)}
+.codeActions{display:flex;flex-direction:column;gap:6px;min-width:110px}
+.codeActions button{width:100%}
+tr.flashRow td{animation:flashRow 1.2s ease-out}
+@keyframes flashRow{from{background:#fff7c2}to{background:transparent}}
+
+.sectionTitle{font-size:18px;color:var(--blue-d);font-weight:800;margin:0 0 6px}
+.safeNote{background:#fff7e6;border:1px solid #f2d28b;border-radius:8px;padding:10px 12px;font-size:13px;color:#6b4a00;margin:10px 0}
+.dataGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.dataGrid label{margin-top:4px;font-size:13px}
+.dataGrid input{min-width:0}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.toolbar button{flex:1;min-width:100px}
+.tableWrap{overflow-x:auto;margin-top:12px;border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:12px;min-width:600px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--blue-l);color:var(--blue-d);white-space:nowrap}
+.usersTable tbody tr{cursor:pointer}
+.usersTable tbody tr:hover{background:#f5f8ff}
+.preBox{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fc;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;max-height:230px;overflow:auto}
+.mini{font-size:12px;color:var(--mute)}
+.detailBlock{margin:14px 0 0}
+.dataButton{margin-top:10px}
+
+.bossStatus{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fc;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;max-height:180px;overflow:auto}
+.bossSlots{display:grid;grid-template-columns:1fr;gap:10px;margin-top:12px}
+.bossSlot{border:1px solid var(--line);border-radius:10px;padding:12px;background:#fff}
+.bossSlotHead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.bossGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.bossGrid label{font-size:12px;margin:4px 0}
+.bossGrid input,.bossGrid select,.bossGrid textarea{width:100%;min-width:0;padding:9px 8px;font-size:13px}
+.bossGrid textarea{min-height:54px;font-family:ui-monospace,monospace;grid-column:1/-1}
+.bossToggle{display:flex;align-items:center;gap:6px;margin:0;font-size:13px}
+.bossToggle input{width:auto}
+ .bossActionMsg{min-height:20px;margin-top:10px;color:var(--mute);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.storeItem{border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;background:#fbfcff}
+.storeItemGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.storeItemGrid label{font-size:12px;margin:4px 0}
+.storeItemGrid input,.storeItemGrid select,.storeItemGrid textarea{width:100%;min-width:0;padding:9px 8px;font-size:13px}
+.storeItemGrid textarea{min-height:54px;font-family:ui-monospace,monospace;grid-column:1/-1}
+.storeItemHead{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.storeItemHead button{padding:6px 10px;font-size:12px}
+@media(max-width:480px){.storeItemGrid{grid-template-columns:1fr}.storeItemGrid textarea{grid-column:auto}}
+@media(max-width:480px){.bossGrid{grid-template-columns:1fr}.bossGrid textarea{grid-column:auto}.bossSlotHead{align-items:flex-start}}
+
+@media(max-width:480px){.dataGrid{grid-template-columns:1fr}.wrap{padding-left:12px;padding-right:12px}table{min-width:540px}}
+@media (prefers-reduced-motion:reduce){.sw::after{transition:none}}
+
+body.dark{background:radial-gradient(1200px 600px at 20% -10%,#1d2f66 0,#0b1226 55%,#070b18 100%) fixed;color:var(--ink)}
+#shell{display:flex;min-height:100vh}
+#side{width:212px;flex:none;position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:16px 10px;background:linear-gradient(180deg,rgba(18,30,70,.96),rgba(8,13,32,.98));border-right:1px solid rgba(255,217,120,.18);color:#cfd8f6}
+.brand{padding:4px 8px 12px;border-bottom:1px solid rgba(255,255,255,.1)}
+.brand b{display:block;color:#ffd978;font-size:15px;letter-spacing:.06em}
+.brand span{font-size:12px;color:#8fa0d0}
+#nav{display:flex;flex-direction:column;gap:3px;flex:1}
+#nav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;border:0;color:#b6c3ea;padding:12px;border-radius:10px;font-weight:600}
+#nav button i{font-style:normal;width:22px;text-align:center}
+#nav button:hover{background:rgba(255,255,255,.06)}
+#nav button.on{background:linear-gradient(90deg,rgba(245,197,66,.25),rgba(245,197,66,0));color:#ffd978;box-shadow:inset 3px 0 0 #f5c542}
+.sideFoot{border-top:1px solid rgba(255,255,255,.1);padding-top:10px}
+.sideFoot .mini{color:#8fa0d0;margin-bottom:8px;overflow-wrap:anywhere}
+.sideFoot button{width:100%}
+#main{flex:1;min-width:0;padding:14px 16px 48px}
+#top{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+#top h1{margin:0;color:#fff;font-size:22px}
+#pageSub{color:#9db0e6;font-size:13px}
+#btnMenu{display:none;padding:8px 12px;font-size:18px;background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.25)}
+.page{background:#f4f7ff;border:1px solid rgba(255,217,120,.25);border-radius:16px;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+.page.hide{display:none}
+#page-maintenance{max-width:640px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:12px}
+.stat{background:var(--blue-l);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.stat b{display:block;font-size:20px;color:var(--blue-d);font-variant-numeric:tabular-nums}
+.stat span{font-size:12px;color:var(--mute)}
+#googlePlayerRows td.num{text-align:right;font-variant-numeric:tabular-nums}
+#scrim{display:none}
+@media(max-width:760px){
+ #side{position:fixed;left:0;top:0;bottom:0;z-index:30;transform:translateX(-102%);transition:transform .2s}
+ #shell.open #side{transform:none}
+ #shell.open #scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20}
+ #btnMenu{display:inline-block}
+ #main{padding:10px 10px 40px}
+}
+@media (prefers-reduced-motion:reduce){#side{transition:none}}
+
+.errBadge{margin-left:auto;background:#d33;color:#fff;border-radius:999px;font-size:11px;font-weight:700;padding:1px 7px}
+.errBadge.hide{display:none}
+#nav button{display:flex;align-items:center}
+.errChips button{display:inline-flex;gap:6px;align-items:center}
+.errChips button.on{outline:2px solid #ffd36a}
+.errChips b{background:rgba(255,255,255,.18);border-radius:999px;padding:0 7px;font-size:12px}
+.errChips b.open{background:#d33;color:#fff}
+.errTag{display:inline-block;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:700;background:#33415c;color:#fff;white-space:nowrap}
+.errTag.edge_player{background:#2f6fd0}.errTag.edge_admin{background:#7b4fd0}.errTag.auth{background:#c98a10}
+.errTag.database{background:#c0392b}.errTag.game_crash{background:#222;border:1px solid #d33}.errTag.game_error{background:#cc6a1c}
+tr.errDone td{opacity:.5}
+pre.errDetail{white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;font-size:12px;background:rgba(0,0,0,.25);padding:10px;border-radius:8px;margin:6px 0 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<p id="boot" class="sub hide">Memuat...</p>
+<section id="login">
+  <h1>Admin Kingdom In Chaos DTP</h1>
+  <p class="sub">Masuk untuk mengatur maintenance game.</p>
+  <div class="card">
+    <label for="name">Nama</label>
+    <input id="name" autocomplete="username" autocapitalize="characters">
+    <label for="pass">Password</label>
+    <input id="pass" type="password" autocomplete="current-password">
+    <button class="full" id="btnLogin">Masuk</button>
+    <div class="err" id="loginErr" role="alert"></div>
+  </div>
+</section>
+
+
+
+
+
+</div>
+<dialog id="delPlayerDlg">
+  <p class="sectionTitle" style="color:#c53030">Hapus Akun Pemain</p>
+  <p class="mini">Tindakan ini PERMANEN: akun, saldo, surat, dan kredensial pemain dihapus. Sesi game pemain akan ditolak server.</p>
+  <p><b id="delPlayerInfo"></b></p>
+  <label for="delPlayerId">Ketik ID pemain untuk konfirmasi</label><input id="delPlayerId" inputmode="numeric" autocomplete="off">
+  <label for="delPlayerReason">Alasan (wajib)</label><input id="delPlayerReason" maxlength="500" autocomplete="off">
+  <div class="bossActionMsg" id="delPlayerStatus" role="status"></div>
+  <div class="two"><button type="button" class="ghost" id="btnDelCancel">Batal</button><button type="button" class="danger" id="btnDelConfirm">Hapus Permanen</button></div>
+</dialog>
+<dialog id="editCodeDlg">
+  <p class="sectionTitle">Edit Kode Hadiah</p>
+  <p class="mini">Perubahan berlaku untuk klaim BERIKUTNYA: pemain yang menukar kode setelah ini langsung mendapat hadiah yang baru. Hadiah yang sudah masuk ke pemain sebelumnya tidak ditarik.</p>
+  <div class="dataGrid">
+    <div><label for="editCodeValue">Kode hadiah</label><input id="editCodeValue" maxlength="40" autocapitalize="characters" autocomplete="off"></div>
+    <div><label for="editCodeMaxUses">Maksimal klaim semua pemain</label><input id="editCodeMaxUses" type="number" min="1" max="10000000"></div>
+    <div><label for="editEyes">Hadiah Mata Event</label><input id="editEyes" type="number" min="0" max="2147483647"></div>
+    <div><label for="editDM">Hadiah Kristal</label><input id="editDM" type="number" min="0" max="2147483647"></div>
+    <div><label for="editCoins">Hadiah Koin</label><input id="editCoins" type="number" min="0" max="2147483647"></div>
+    <div><label for="editGoblin">Hadiah Koin Goblin</label><input id="editGoblin" type="number" min="0" max="2147483647"></div>
+    <div><label for="editStartsAt">Mulai (opsional)</label><input id="editStartsAt" type="datetime-local"></div>
+    <div><label for="editExpiresAt">Berakhir (opsional)</label><input id="editExpiresAt" type="datetime-local"></div>
+  </div>
+  <label for="editCodeReason">Alasan perubahan (wajib)</label><input id="editCodeReason" maxlength="500" autocomplete="off" placeholder="Contoh: hadiah dinaikkan untuk event">
+  <div class="bossActionMsg" id="editCodeStatus" role="status"></div>
+  <div class="two"><button type="button" class="ghost" id="btnEditCodeCancel">Batal</button><button type="button" id="btnEditCodeSave">Simpan perubahan</button></div>
+</dialog>
+<dialog id="delCodeDlg">
+  <p class="sectionTitle" style="color:#c53030">Hapus Kode Hadiah</p>
+  <p class="mini">Kode dihapus PERMANEN dan tidak bisa dipakai lagi. Riwayat klaim kode ini ikut terhapus dari daftar, tetapi hadiah yang sudah masuk ke pemain TIDAK ditarik. Salinan kode tetap tersimpan di log admin.</p>
+  <p><b id="delCodeInfo"></b></p>
+  <label for="delCodeConfirm">Ketik ulang kode untuk konfirmasi</label><input id="delCodeConfirm" autocomplete="off" autocapitalize="characters">
+  <label for="delCodeReason">Alasan (wajib)</label><input id="delCodeReason" maxlength="500" autocomplete="off">
+  <div class="bossActionMsg" id="delCodeStatus" role="status"></div>
+  <div class="two"><button type="button" class="ghost" id="btnDelCodeCancel">Batal</button><button type="button" class="danger" id="btnDelCodeConfirm">Hapus Permanen</button></div>
+</dialog>
+<div id="shell" class="hide">
+<div id="scrim"></div>
+<aside id="side">
+  <div class="brand"><b>KINGDOM IN CHAOS</b><span>DTP • Panel Admin</span></div>
+  <nav id="nav" aria-label="Menu admin">
+    <button type="button" data-go="maintenance"><i>🛠</i>Maintenance</button>
+    <button type="button" data-go="pemain"><i>👥</i>Pemain</button>
+    <button type="button" data-go="kode"><i>🎁</i>Kode Hadiah</button>
+    <button type="button" data-go="surat"><i>✉️</i>Surat</button>
+    <button type="button" data-go="aktivitas"><i>📜</i>Aktivitas</button>
+    <button type="button" data-go="boss"><i>👹</i>Boss Gua</button>
+    <button type="button" data-go="wb"><i>🌍</i>Bos Dunia</button>
+    <button type="button" data-go="event"><i>🛒</i>Event Shop</button>
+    <button type="button" data-go="error"><i>🚨</i>Error &amp; Log<span id="navErrBadge" class="errBadge hide"></span></button>
+  </nav>
+  <div class="sideFoot"><div class="mini" id="adminWhoami"></div><button type="button" id="btnOut" class="ghost">Keluar</button></div>
+</aside>
+<main id="main">
+  <header id="top"><button type="button" id="btnMenu" aria-label="Buka menu">☰</button><div><h1 id="pageTitle">Maintenance</h1><div id="pageSub"></div></div></header>
+  <section class="page" id="page-maintenance">
+  
+  <p class="sub">Perubahan terbaca game dalam sekitar 2 detik, termasuk pemain yang sedang main.</p>
+
+  <div class="card status" id="statusCard">
+    <div><b id="statusText">Game normal</b><span class="mute" id="statusSub">Pemain bisa masuk game.</span></div>
+    <button class="sw" id="sw" role="switch" aria-checked="false" aria-label="Aktifkan maintenance"></button>
+  </div>
+
+  <div class="card">
+    <label for="title">Judul</label>
+    <input id="title" maxlength="80">
+    <label for="msg">Pesan untuk pemain</label>
+    <textarea id="msg" maxlength="500"></textarea>
+
+    <label>Waktu maintenance</label>
+    <div class="dur">
+      <div><input id="d" type="number" min="0" inputmode="numeric" placeholder="0"><span>Hari</span></div>
+      <div><input id="h" type="number" min="0" inputmode="numeric" placeholder="0"><span>Jam</span></div>
+      <div><input id="m" type="number" min="0" inputmode="numeric" placeholder="0"><span>Menit</span></div>
+      <div><input id="s" type="number" min="0" inputmode="numeric" placeholder="0"><span>Detik</span></div>
+    </div>
+    <div class="two">
+      <button id="btnAdd">Tambah waktu</button>
+      <button class="ghost" id="btnSub">Kurangi waktu</button>
+    </div>
+    <div class="hint">Isi hari, jam, menit, atau detik. Tambah dan Kurangi menggeser waktu selesai yang sedang berjalan. Simpan perubahan menghitung waktu selesai dari sekarang.</div>
+    <label class="chk"><input type="checkbox" id="noEnd"> Tanpa batas waktu</label>
+    <div class="mute" id="endInfo" style="margin-top:12px"></div>
+    <div class="mute" style="margin-top:14px">Sisa waktu yang dilihat pemain sekarang</div>
+    <div class="count" id="count">-</div>
+
+    <button class="full" id="btnSave">Simpan perubahan</button>
+    <div class="err" id="saveMsg" role="status"></div>
+  </div>
+</section>
+  <section class="page hide" id="page-pemain">
+    <div class="safeNote">Dashboard memakai sesi admin utama. Hadiah (Koin, Kristal, Koin Goblin, Mata Event, Daging) dikirim lewat tombol Kirim Surat dan masuk OTOMATIS ke saldo game pemain begitu game pemain terbuka dan online (biasanya dalam beberapa detik) — pemain tidak perlu menekan Klaim. Kode hadiah dimasukkan pemain lewat tombol Kode Hadiah di Toko.</div>
+    <div class="card" id="googlePlayersAdminCard">
+      <p class="sectionTitle">Semua Pemain — Google Auth</p>
+      <p class="mini">Daftar otomatis dari akun Google terverifikasi. Tidak perlu mencari pemain satu per satu. Email, avatar Google, ID pemain, nickname, Koin, DM, dan daging ditampilkan di sini.</p>
+      <div class="stats" id="playerStats"></div>
+      <div class="toolbar"><button id="btnGooglePlayersRefresh">Muat ulang</button><input id="playerSearch" type="search" placeholder="Cari nama / ID / email" aria-label="Cari pemain" style="flex:2;min-width:160px"><select id="playerSort" aria-label="Urutkan" style="flex:1;min-width:130px;padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit"><option value="id">Urut ID</option><option value="coins">Koin terbanyak</option><option value="crystals">DM terbanyak</option><option value="recent">Terakhir aktif</option></select><span class="mini" id="googlePlayersStatus" role="status">Menunggu sesi admin utama...</span><span class="mini" id="googleRealtimeStatus">Realtime: menghubungkan...</span></div>
+      <div class="tableWrap"><table style="min-width:1040px"><thead><tr><th>No</th><th>Nama</th><th>ID</th><th>Koin</th><th>DM</th><th>Goblin</th><th>Daging</th><th>Mata</th><th>Email Google</th><th>Status</th><th>Aksi</th></tr></thead><tbody id="googlePlayerRows"><tr><td colspan="11">Memuat pemain...</td></tr></tbody></table></div>
+      <div class="safeNote" id="googlePlayersNotice">Pemain Google baru akan muncul setelah menyelesaikan tahap 2 (nickname dan ID pemain).</div>
+    </div>
+  </section>
+  <section class="page hide" id="page-kode"><div class="card" id="rewardCodesAdminCard">
+      <p class="sectionTitle">Kode Hadiah — Buat dan Salin</p>
+      <p class="mini">Admin menentukan sendiri kode dan isi hadiahnya: Mata Event, Kristal, Koin, dan Koin Goblin. Pemain memasukkan kode lewat tombol Kode Hadiah di dalam game — boleh TANPA login (tercatat sebagai Tamu per perangkat). Setelah pemain Masuk/Daftar, klaim itu otomatis berpindah ke akunnya dan tersimpan permanen. Kode yang sama hanya dapat diklaim satu kali per akun dan per perangkat.</p>
+      <div class="dataGrid">
+        <div><label for="rewardCodeValue">Kode hadiah</label><input id="rewardCodeValue" maxlength="40" placeholder="CONTOH: DTP-HEMAT-2026" autocapitalize="characters"></div>
+        <div><label for="rewardCodeMaxUses">Maksimal klaim semua pemain</label><input id="rewardCodeMaxUses" type="number" min="1" max="10000000" value="100"></div>
+        <div><label for="rewardEyes">Hadiah Mata Event</label><input id="rewardEyes" type="number" min="0" max="2147483647" value="0"></div>
+        <div><label for="rewardDM">Hadiah Kristal</label><input id="rewardDM" type="number" min="0" max="2147483647" value="0"></div>
+        <div><label for="rewardCoins">Hadiah Koin</label><input id="rewardCoins" type="number" min="0" max="2147483647" value="0"></div>
+        <div><label for="rewardGoblin">Hadiah Koin Goblin</label><input id="rewardGoblin" type="number" min="0" max="2147483647" value="0"></div>
+        <div><label for="rewardStartsAt">Mulai (opsional)</label><input id="rewardStartsAt" type="datetime-local"></div>
+        <div><label for="rewardExpiresAt">Berakhir (opsional)</label><input id="rewardExpiresAt" type="datetime-local"></div>
+      </div>
+      <label for="rewardCodeReason">Alasan pembuatan (wajib)</label><input id="rewardCodeReason" maxlength="500" placeholder="Contoh: hadiah event akhir tahun">
+      <button class="full" id="btnCreateRewardCode">Buat kode hadiah</button>
+      <div class="bossActionMsg" id="rewardCodeStatus" role="status"></div>
+      <div class="detailBlock"><p class="sectionTitle">Kode yang sudah dibuat</p>
+        <div class="toolbar"><button class="ghost" id="btnRewardCodesRefresh">Muat ulang kode</button></div>
+        <div class="tableWrap"><table style="min-width:820px"><thead><tr><th>Kode</th><th>Hadiah</th><th>Klaim</th><th>Status</th><th>Masa berlaku</th><th>Aksi</th></tr></thead><tbody id="rewardCodeRows"><tr><td colspan="6">Belum dimuat.</td></tr></tbody></table></div>
+      </div>
+      <div class="detailBlock"><p class="sectionTitle">Riwayat klaim kode hadiah — siapa yang sudah klaim</p>
+        <div class="toolbar"><button class="ghost" id="btnRewardClaimsRefresh">Muat ulang riwayat</button></div>
+        <div class="tableWrap"><table style="min-width:820px"><thead><tr><th>Waktu</th><th>Kode</th><th>Pemain</th><th>Hadiah</th><th>Status</th></tr></thead><tbody id="rewardClaimRows"><tr><td colspan="5">Belum dimuat.</td></tr></tbody></table></div>
+      </div>
+    </div></section>
+  <section class="page hide" id="page-surat"><div class="card" id="playerMailAdminCard">
+      <p class="sectionTitle">Surat Hadiah Pemain</p>
+      <p class="mini">Kirim hadiah ke pemain yang dipilih dari daftar (atau lewat ID pemain). Tidak ada email yang dikirim. Saldo (Koin, Kristal, dll.) masuk otomatis ke game saat pemain online (biasanya dalam beberapa detik). ITEM perlengkapan langsung masuk panel Pesan di game dan siap diklaim pemain; bila game sedang tertutup, semuanya masuk saat game dibuka lagi. Surat tanpa hadiah hanya tercatat.</p>
+      <div class="dataGrid">
+        <div style="grid-column:1/-1" class="gearBox" id="mailPlayerBox">
+          <label for="mailPlayerSearch">Pemain tujuan (semua pemain tampil otomatis)</label>
+          <input id="mailPlayerSearch" type="search" placeholder="Cari nama atau ID pemain...">
+          <select id="mailPlayerSelect" size="6" style="min-height:140px;margin-top:8px"></select>
+          <label for="mailPlayerId">Atau cari manual lewat ID pemain</label>
+          <input id="mailPlayerId" type="number" min="1" step="1" inputmode="numeric" placeholder="mis. 6">
+          <div class="mini" id="mailPlayerPicked" style="margin-top:6px">Belum ada pemain dipilih.</div>
+        </div>
+        <div><label for="mailExpiresAt">Kedaluwarsa (opsional)</label><input id="mailExpiresAt" type="datetime-local"></div>
+        <div><label for="mailSubject">Judul surat</label><input id="mailSubject" maxlength="100" value="Hadiah dari Admin"></div>
+        <div><label for="mailCoins">Hadiah Koin</label><input id="mailCoins" type="number" min="0" value="0"></div>
+        <div><label for="mailEyes">Mata Event</label><input id="mailEyes" type="number" min="0" value="0"></div>
+        <div><label for="mailDM">Hadiah Kristal</label><input id="mailDM" type="number" min="0" value="0"></div>
+        <div><label for="mailGoblin">Goblin Coins</label><input id="mailGoblin" type="number" min="0" value="0"></div>
+        <div><label for="mailMeat">Hadiah Daging (maks. 24)</label><input id="mailMeat" type="number" min="0" max="24" value="0"></div>
+      </div>
+      <div class="gearBox" id="gearBox">
+        <p class="sectionTitle" style="font-size:15px">Item Peralatan (opsional)</p>
+        <p class="mini">Pilih bagian, cari nama item, pilih kualitas, lalu Tambah. Maks. 10 jenis per surat. Jubah, Kalung, dan Cincin kualitasnya otomatis mengikuti level item.</p>
+        <label for="gearSlot">Bagian</label><select id="gearSlot"></select>
+        <label for="gearSearch">Cari nama item</label><input id="gearSearch" type="search" placeholder="mis. Pedang, Helm, Cincin...">
+        <label for="gearItem">Item</label><select id="gearItem" size="6" style="min-height:140px"></select>
+        <div class="dataGrid">
+          <div><label for="gearQuality">Kualitas</label><select id="gearQuality"><option value="4">Kuning</option><option value="5">Merah</option></select></div>
+          <div><label for="gearCount">Jumlah (1–99)</label><input id="gearCount" type="number" min="1" max="99" value="1"></div>
+        </div>
+        <button type="button" class="ghost full" id="btnGearAdd" style="margin-top:10px">Tambah Item ke Surat</button>
+        <p class="mini" style="margin-top:12px"><b>Item Universal (6 pilihan)</b> — tekan untuk menambah ke surat sesuai Jumlah di atas:</p>
+        <div id="uniQuick" style="display:grid;grid-template-columns:1fr 1fr;gap:8px"></div>
+        <div id="gearList"></div>
+      </div>
+      <label for="mailMessage">Isi surat</label><textarea id="mailMessage" maxlength="2000" placeholder="Terima kasih sudah bermain Kingdom In Chaos DTP..."></textarea>
+      <label for="mailReason">Alasan pengiriman (wajib)</label><input id="mailReason" maxlength="500" placeholder="Contoh: hadiah event mingguan">
+      <button class="full" id="btnSendPlayerMail">Kirim Surat ke Kotak Surat Pemain</button>
+      <div class="bossActionMsg" id="playerMailStatus" role="status"></div>
+      <div class="gearBox" style="border-color:#f3c0c0;background:#fff7f7">
+        <p class="sectionTitle" style="font-size:15px">Hapus Semua Perlengkapan Pemain</p>
+        <p class="mini">Menghapus SEMUA perlengkapan di tas pemain yang dipilih di atas. Perlengkapan yang sedang dipakai hero TIDAK dihapus. Permanen. Berjalan saat game pemain online (biasanya dalam beberapa detik).</p>
+        <label for="clearGearReason">Alasan (wajib)</label><input id="clearGearReason" maxlength="500" placeholder="Contoh: bersihkan item rusak">
+        <button type="button" class="danger full" id="btnClearGear" style="margin-top:10px">Hapus Semua Perlengkapan (Tas)</button>
+        <div class="bossActionMsg" id="clearGearStatus" role="status"></div>
+      </div>
+      <div class="detailBlock"><p class="sectionTitle">Riwayat Surat</p>
+        <div class="toolbar"><button class="ghost" id="btnPlayerMailRefresh">Muat ulang Surat</button></div>
+        <div class="tableWrap"><table style="min-width:850px"><thead><tr><th>Penerima</th><th>Judul</th><th>Hadiah</th><th>Dikirim</th><th>Status</th></tr></thead><tbody id="playerMailRows"><tr><td colspan="5">Belum dimuat.</td></tr></tbody></table></div>
+      </div>
+    </div></section>
+  <section class="page hide" id="page-aktivitas"><div class="card" id="googleActivityAdminCard">
+      <p class="sectionTitle">Aktivitas Admin & Pemain</p>
+      <p class="mini">Riwayat login/profil, klaim Surat, kode hadiah, pembelian daging, serta SEMUA perintah admin (Surat, kode hadiah, Boss Gua, Event Shop, maintenance) lengkap dengan alasannya. Pembaruan instan memakai Broadcast dengan refresh berkala sebagai cadangan.</p>
+      <div class="toolbar"><button class="ghost" id="btnGoogleActivityRefresh">Muat ulang aktivitas</button>
+        <select id="activityActorFilter" aria-label="Filter pelaku"><option value="">Semua pelaku</option><option value="admin">Admin saja</option><option value="player">Pemain saja</option></select>
+        <input id="activitySearch" type="search" placeholder="Cari email / pemain / aktivitas" aria-label="Cari aktivitas" style="max-width:240px">
+        <span class="mini" id="googleActivityStatus">Belum dimuat.</span></div>
+      <div class="tableWrap"><table style="min-width:850px"><thead><tr><th>Waktu</th><th>Pelaku</th><th>Email</th><th>Pemain</th><th>Aktivitas</th><th>Detail</th></tr></thead><tbody id="googleActivityRows"><tr><td colspan="6">Belum dimuat.</td></tr></tbody></table></div>
+    </div></section>
+  <section class="page hide" id="page-boss"><div class="card" id="caveBossAdminCard">
+        <p class="sectionTitle">Boss Mode Gua — Kontrol Super Lengkap</p>
+        <p class="mini">Jadwal berulang setiap hari berdasarkan WIB (Asia/Jakarta). Isi Boss ID dengan ID internal yang benar-benar dikenal game.</p>
+        <div id="caveBossLiveStatus" class="bossStatus" role="status">Jadwal Boss belum dimuat. Login lalu tekan Muat Ulang.</div>
+        <div class="toolbar">
+          <button id="btnCaveBossRefresh" class="ghost">Muat Ulang Jadwal</button>
+        </div>
+
+        <div class="detailBlock" id="heroEditor">
+          <p class="sectionTitle">Hero Bos — Statistik</p>
+          <p class="mini">Ada 3 hero: Alchemist, Beholder, dan Centaur. Pilih hero, lalu atur Darah (HP), Damage, dan Armor. Kosongkan kolom = nilai ASLI game. Berlaku langsung ke pertarungan yang sedang berjalan; HP sisa tidak pernah naik dan regenerasi tetap mati.</p>
+          <label for="heroSelect">Pilih hero</label>
+          <select id="heroSelect"><option value="alchemist">Alchemist</option><option value="beholder">Beholder</option><option value="centaur">Centaur</option></select>
+          <p class="mini" id="heroBadge" style="margin-top:8px"></p>
+          <div class="dataGrid">
+            <div><label for="heroHp">Darah / HP</label><input id="heroHp" type="number" min="1" max="2000000000" step="1" inputmode="numeric"><span class="mini" id="heroHpHint"></span></div>
+            <div><label for="heroAtk">Damage (serangan)</label><input id="heroAtk" type="number" min="1" max="2000000000" step="1" inputmode="numeric"><span class="mini" id="heroAtkHint"></span></div>
+            <div><label for="heroArm">Armor</label><input id="heroArm" type="number" min="0" max="2000000000" step="1" inputmode="numeric"><span class="mini" id="heroArmHint"></span></div>
+          </div>
+          <div class="toolbar" style="margin-top:10px">
+            <button type="button" class="ghost" id="btnHeroReset">Kembalikan hero ini ke asli</button>
+          </div>
+          <label for="heroReason">Alasan aksi (wajib, minimal 4 karakter)</label>
+          <input id="heroReason" maxlength="500" autocomplete="off" placeholder="Contoh: seimbangkan kesulitan hero">
+          <div class="toolbar">
+            <button type="button" id="btnHeroSave">Simpan Hero</button>
+            <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:13px"><input type="checkbox" id="heroSwapNow" checked style="width:auto;margin:0"> Ganti bos langsung setelah simpan</label>
+            <button type="button" class="ghost" id="btnHeroReload">Muat ulang</button>
+          </div>
+          <div class="safeNote" id="heroSummary">Ringkasan 3 hero muncul setelah dimuat.</div>
+          <div id="heroMsg" class="bossActionMsg" role="status"></div>
+        </div>
+
+        <div class="detailBlock">
+          <p class="sectionTitle">Jadwal Otomatis 24 Jam</p>
+          <p class="mini">Setiap slot mewakili jam mulai. Contoh: slot 14:00 menjalankan boss selama durasi yang dipilih, maksimal sampai 15:00. Slot akan berulang setiap hari.</p>
+          <div id="caveBossHourRows" class="bossSlots"><span class="mini">Memuat slot jam...</span></div>
+          <label for="caveBossScheduleReason">Alasan perubahan jadwal (wajib, minimal 4 karakter)</label>
+          <input id="caveBossScheduleReason" maxlength="500" placeholder="Contoh: jadwal event mingguan">
+          <button id="btnCaveBossSaveSchedule" class="full">Simpan Jadwal 24 Jam</button>
+          <div id="caveBossScheduleMsg" class="bossActionMsg" role="status"></div>
+        </div>
+
+        <div class="detailBlock">
+          <p class="sectionTitle">Riwayat Kontrol Boss</p>
+          <div class="tableWrap"><table><thead><tr><th>Waktu</th><th>Aksi</th><th>Admin</th><th>Alasan / Detail</th></tr></thead><tbody id="caveBossLogRows"><tr><td colspan="4">Belum ada riwayat Boss.</td></tr></tbody></table></div>
+        </div>
+        <div class="safeNote">Panggilan Boss manual (override) sudah dihapus dari panel; Boss Gua kini hanya mengikuti Jadwal Otomatis 24 Jam. Integrasi game v16: Android membaca RPC <b>get_active_cave_boss()</b> dan menampilkan banner status event Boss Gua di atas layar game. Ini belum membuat musuh Boss benar-benar spawn atau memulai pertarungan: source native C++ dan scene/asset Cave Boss tidak tersedia dalam paket game yang diberikan. Boss ID, HP, difficulty, durasi, dan reward belum dipetakan ke sistem pertarungan native.</div>
+      </div></section>
+  <section class="page hide" id="page-error"><div class="card" id="errorLogCard">
+      <p class="sectionTitle">Error &amp; Log — per kategori</p>
+      <p class="mini">Dicatat otomatis oleh Edge Function (google-player &amp; game-admin) dan laporan crash/error dari game. Error yang sama berturut-turut digabung (kolom Jumlah). Log lebih dari 30 hari dibuang otomatis. Kesalahan input biasa pemain (mis. kata sandi kurang panjang) tidak dicatat.</p>
+      <div class="chips errChips" id="errCats"></div>
+      <div class="toolbar"><button id="btnErrRefresh">Muat ulang</button>
+        <label class="chk" style="flex:1;min-width:150px"><input type="checkbox" id="errOnlyOpen"> Belum selesai saja</label>
+        <input id="errSearch" type="search" placeholder="Cari pesan / aksi / pemain" aria-label="Cari log" style="flex:2;min-width:160px">
+        <span class="mini" id="errStatus">Belum dimuat.</span></div>
+      <div class="toolbar"><button class="ghost" id="btnErrResolveCat">Tandai kategori ini selesai</button><button class="ghost" id="btnErrDeleteCat">Hapus yang selesai (kategori ini)</button><button class="ghost" id="btnErrDeleteAll">Hapus SEMUA log</button></div>
+      <div class="tableWrap"><table style="min-width:900px"><thead><tr><th>Terakhir</th><th>Kategori</th><th>Sumber / Aksi</th><th>Pesan</th><th>Pemain</th><th>Jml</th><th>Aksi</th></tr></thead><tbody id="errRows"><tr><td colspan="7">Belum dimuat.</td></tr></tbody></table></div>
+      <div class="safeNote">Catatan: log mentah Supabase (halaman Logs di dashboard Supabase) tetap bisa dipakai untuk melihat permintaan yang ditolak gerbang Supabase sebelum sampai ke function (mis. 401 karena kunci/JWT salah). Halaman ini mencatat error yang SAMPAI ke function dan laporan dari game.</div>
+    </div></section>
+  <section class="page hide" id="page-event"><div class="card" id="eventStoreAdminCard">
+        <p class="sectionTitle">Event Shop — Toko Mata Event</p>
+        <p class="mini">Atur katalog toko seperti gambar: nama item, ikon, harga Mata Event, waktu mulai/berakhir, dan pengulangan. Waktu memakai WIB (Asia/Jakarta).</p>
+        <div class="safeNote">Toko ini ditampilkan melalui layar Event Shop dalam APK. Saldo Mata Event disimpan terpisah dari Coins/Crystals native. Pembelian dan pemasukan gear ke inventory native belum diaktifkan sampai adapter inventori native untuk build game ini terverifikasi.</div>
+        <label class="chk"><input id="eventStoreEnabled" type="checkbox"> Tampilkan Event Shop</label>
+        <div class="dataGrid">
+          <div><label for="eventStoreTitle">Judul event</label><input id="eventStoreTitle" maxlength="80" value="Halloween Store"></div>
+          <div><label for="eventStoreBanner">Teks banner</label><input id="eventStoreBanner" maxlength="160" value="REFRESH IN"></div>
+          <div><label for="eventStoreStart">Mulai (WIB)</label><input id="eventStoreStart" type="datetime-local"></div>
+          <div><label for="eventStoreEnd">Berakhir (WIB)</label><input id="eventStoreEnd" type="datetime-local"></div>
+          <div><label for="eventStoreRepeat">Pengulangan</label><select id="eventStoreRepeat"><option value="once">Sekali saja</option><option value="daily">Setiap hari</option><option value="weekly">Setiap minggu</option></select></div>
+          <div><label for="eventStoreRepeatUntil">Ulangi sampai (opsional, WIB)</label><input id="eventStoreRepeatUntil" type="datetime-local"></div>
+          <div><label for="eventStoreRefresh">Interval refresh item (menit)</label><input id="eventStoreRefresh" type="number" min="1" max="1440" value="120"></div>
+        </div>
+        <div class="detailBlock">
+          <p class="sectionTitle">Daftar item toko</p>
+          <div id="eventStoreItems"></div>
+          <button class="ghost" type="button" id="btnEventStoreAddItem">+ Tambah item</button>
+        </div>
+        <label for="eventStoreReason">Alasan perubahan (wajib, minimal 4 karakter)</label>
+        <input id="eventStoreReason" maxlength="500" placeholder="Contoh: event Halloween dibuka kembali">
+        <button class="full" id="btnEventStoreSave">Simpan Event Shop</button>
+        <div id="eventStoreStatus" class="bossActionMsg" role="status"></div>
+        <div class="detailBlock"><p class="sectionTitle">Riwayat Event Shop</p>
+          <div class="tableWrap"><table><thead><tr><th>Waktu</th><th>Aksi</th><th>Admin</th><th>Alasan</th></tr></thead><tbody id="eventStoreLogRows"><tr><td colspan="4">Belum ada riwayat.</td></tr></tbody></table></div>
+        </div>
+      </div></section>
+  <section class="page hide" id="page-wb"><div class="card" id="worldBossAdminCard">
+      <p class="sectionTitle">Bos Dunia</p>
+      <p class="mini">Yang diatur di sini: aktif/nonaktif, cara memilih bos, dan jeda. Statistik hero (Darah, Damage, Armor) ada di halaman Boss Gua. HP bos tidak pernah bertambah selama pertarungan.</p>
+      <div class="chips" id="wbStatusChips"></div>
+      <p class="mini" id="wbStatus">Belum dimuat.</p>
+
+      <label class="chk"><input type="checkbox" id="wbEnabled"> Bos Dunia aktif</label>
+
+      <p class="sectionTitle" style="margin-top:16px;font-size:15px">Otomatis Setel</p>
+      <label class="chk"><input type="checkbox" id="wbAuto"> Otomatis (berurutan)</label>
+      <p class="mini">Bila belum diatur: Beholder → Centaur → Alchemist, lalu kembali ke Beholder. Bos berikutnya baru muncul setelah bos sekarang MATI.</p>
+      <div id="wbManualBox">
+        <label for="wbFixedBoss">Pilih bosnya</label>
+        <select id="wbFixedBoss"><option value="centaur">Centaur</option><option value="alchemist">Alchemist</option><option value="beholder">Beholder</option></select>
+        <p class="mini">Bos ini terus muncul. Tiap kali mati, muncul lagi dengan Darah penuh.</p>
+      </div>
+      <div class="safeNote" id="wbOrderPreview">Urutan muncul setelah dimuat.</div>
+
+      <div class="safeNote">Darah, Damage, dan Armor tiap hero (Alchemist, Beholder, Centaur) diatur di halaman <b>Boss Gua</b> → Hero Bos — Statistik.</div>
+      <label for="wbRespawn">Jeda sebelum bos berikutnya (detik)</label>
+      <input id="wbRespawn" type="number" min="0" max="3600" step="1" inputmode="numeric" value="120">
+
+      <label for="wbCooldown">Jeda serang ulang pemain (detik)</label>
+      <input id="wbCooldown" type="number" min="0" max="3600" step="1" inputmode="numeric" value="60">
+      <p class="mini">Setelah karakter pemain mati / pertarungan selesai, pemain harus menunggu selama ini sebelum bisa menyerang bos lagi. 0 = tanpa jeda.</p>
+
+      <label for="wbNextBoss">Bos selanjutnya</label>
+      <select id="wbNextBoss"><option value="">Ikut urutan / mode di atas</option><option value="beholder">Beholder</option><option value="centaur">Centaur</option><option value="alchemist">Alchemist</option></select>
+      <p class="mini">Bos ini yang muncul pada pertarungan BERIKUTNYA (sekali pakai, setelah itu kembali ke urutan biasa).</p>
+
+      <label for="wbReason">Alasan perubahan (wajib, minimal 4 karakter)</label><input id="wbReason" maxlength="500" autocomplete="off" placeholder="Contoh: atur ulang bos dunia">
+      <div class="toolbar">
+        <button type="button" id="btnWbSave">Simpan</button>
+        <button type="button" class="ghost" id="btnWbReload">Muat ulang</button>
+      </div>
+
+      <p class="sectionTitle" style="margin-top:16px;font-size:15px">Mulai ulang sekarang</p>
+      <label for="wbOpenBoss">Bos</label>
+      <select id="wbOpenBoss"><option value="">Sesuai pengaturan di atas</option><option value="beholder">Beholder</option><option value="centaur">Centaur</option><option value="alchemist">Alchemist</option></select>
+      <div class="toolbar"><button type="button" class="ghost" id="btnWbOpenNow">Mulai SEKARANG (HP penuh)</button></div>
+
+      <p class="sectionTitle" style="margin-top:16px;font-size:15px">Kendali HP langsung (realtime)</p>
+      <div id="wbLiveHp" class="safeNote">HP: belum dimuat.</div>
+      <div class="toolbar">
+        <button type="button" class="ghost" id="btnWbKill">Bunuh bos SEKARANG</button>
+        <button type="button" class="ghost" id="btnWbFull">HP penuh</button>
+      </div>
+      <label for="wbSetValue">Atur HP (angka) atau persen</label>
+      <input id="wbSetValue" type="number" min="0" inputmode="numeric" placeholder="Contoh: 50000 atau 25">
+      <div class="toolbar">
+        <button type="button" class="ghost" id="btnWbSetHp">Set HP = angka</button>
+        <button type="button" class="ghost" id="btnWbSetPct">Set HP = % dari total</button>
+      </div>
+      <div class="safeNote">Berlaku ke pemain yang sedang bertarung dalam 1-2 detik (bos di game mati bila HP 0). Ganti bos: pilih bos lalu "Mulai SEKARANG" — bos pemain yang sedang bertarung langsung mati dan layar hasil muncul. Butuh SQL GABUNGAN v1_2_3.</div>
+
+      <p class="sectionTitle" style="margin-top:16px;font-size:15px">Pertarungan terakhir</p>
+      <div class="tableWrap"><table style="min-width:640px"><thead><tr><th>ID</th><th>Bos</th><th>Mulai</th><th>Status</th><th>HP sisa / total</th></tr></thead><tbody id="wbMatchRows"><tr><td colspan="5">Belum dimuat.</td></tr></tbody></table></div>
+      <div class="safeNote">Butuh SQL GABUNGAN v1_2_1 sudah dijalankan. "Mulai SEKARANG" mengakhiri pertarungan yang berjalan dan membuka yang baru dengan HP penuh.</div>
+    </div></section>
+</main>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const API = "https://gunzwimrxspbmiducphg.supabase.co/functions/v1/maintenance-admin";
+const $ = id => document.getElementById(id);
+let creds = null, active = false, curEnd = null;
+
+async function call(action, extra) {
+  let r;
+  try {
+    r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...creds, action, ...extra }) });
+  } catch (e) { throw new Error("Tidak bisa terhubung ke server. Periksa internet kamu."); }
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) clearCreds();
+  if (!r.ok) throw new Error(j.error || "Gagal terhubung ke server");
+  return j.data;
+}
+const KEY = "kic_admin_session";
+const saveCreds = () => { try { sessionStorage.setItem(KEY, JSON.stringify(creds)); } catch (e) {} };
+const loadCreds = () => { try { return JSON.parse(sessionStorage.getItem(KEY)); } catch (e) { return null; } };
+function clearCreds() { try { sessionStorage.removeItem(KEY); } catch (e) {} }
+const PAGES = {
+  maintenance: ["Maintenance", "Kunci game dan hitung mundur"],
+  pemain: ["Manajemen Data Pemain", "Nama, ID, Koin, dan saldo semua pemain sekaligus"],
+  kode: ["Kode Hadiah", "Buat dan kelola kode hadiah"],
+  surat: ["Surat Hadiah", "Kirim hadiah ke kotak surat pemain"],
+  aktivitas: ["Aktivitas", "Riwayat admin dan pemain"],
+  boss: ["Boss Gua", "Jadwal Boss dan statistik hero"],
+  wb: ["Bos Dunia", "Otomatis berurutan, pilih bos, dan Darah"],
+  event: ["Event Shop", "Katalog toko event"],
+  error: ["Error & Log", "Error server dan game, dipisah per kategori"]
+};
+let dashboardOpen = false, dashboardLoading = false, currentPage = "maintenance";
+function goPage(name) {
+  if (!PAGES[name]) name = "maintenance";
+  currentPage = name;
+  Object.keys(PAGES).forEach(k => $("page-" + k).classList.toggle("hide", k !== name));
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.go === name));
+  $("pageTitle").textContent = PAGES[name][0];
+  $("pageSub").textContent = PAGES[name][1];
+  $("shell").classList.remove("open");
+  try { history.replaceState(null, "", "#" + name); } catch (e) {}
+  window.scrollTo(0, 0);
+  if (name !== "maintenance" && !dashboardOpen && typeof openPlayerDashboard === "function") openPlayerDashboard();
+  else if (name === "surat" && dashboardOpen && typeof loadGooglePlayers === "function" && !(typeof playersCache !== "undefined" && playersCache.length)) loadGooglePlayers().catch(() => {});
+  else if (name === "error" && dashboardOpen && typeof loadErrorLogs === "function") loadErrorLogs().catch(() => {});
+
+  if (name === "wb" && typeof loadWorldBossAdmin === "function") loadWorldBossAdmin().catch(() => {});
+  if (name === "boss" && typeof loadHeroAdmin === "function") loadHeroAdmin().catch(() => {});
+}
+function showPanel() {
+  $("boot").classList.add("hide"); $("login").classList.add("hide");
+  document.body.classList.add("dark"); document.querySelector(".wrap").classList.add("hide"); $("shell").classList.remove("hide");
+  goPage((location.hash || "").slice(1) || "maintenance");
+}
+function showLogin() { $("boot").classList.add("hide"); $("shell").classList.add("hide"); document.body.classList.remove("dark"); document.querySelector(".wrap").classList.remove("hide"); $("login").classList.remove("hide"); }
+const busy = v => ["btnSave", "btnAdd", "btnSub"].forEach(i => $(i).disabled = v);
+const pad = n => String(n).padStart(2, "0");
+const num = id => Math.max(0, Math.floor(Number($(id).value) || 0));
+const totalSec = () => num("d") * 86400 + num("h") * 3600 + num("m") * 60 + num("s");
+
+function setActive(v) {
+  active = v;
+  $("sw").setAttribute("aria-checked", v);
+  $("statusCard").classList.toggle("on", v);
+  $("statusText").textContent = v ? "Maintenance aktif" : "Game normal";
+  $("statusSub").textContent = v ? "Pemain tidak bisa masuk game." : "Pemain bisa masuk game.";
+}
+function fill(d) {
+  setActive(!!d.is_active);
+  $("title").value = d.title || "";
+  $("msg").value = d.message || "";
+  curEnd = d.end_at ? new Date(d.end_at).getTime() : null;
+  ["d", "h", "m", "s"].forEach(i => $(i).value = "");
+  $("noEnd").checked = !!d.is_active && !d.end_at;
+  tick();
+}
+function tick() {
+  const no = $("noEnd").checked;
+  ["d", "h", "m", "s"].forEach(i => $(i).disabled = no);
+  const t = totalSec();
+  $("endInfo").textContent = no ? "Setelah disimpan: tanpa batas waktu."
+    : t > 0 ? "Setelah disimpan, selesai: " + new Date(Date.now() + t * 1000).toLocaleString("id-ID", { dateStyle: "full", timeStyle: "medium" })
+    : curEnd ? "Kosongkan durasi untuk mempertahankan waktu selesai saat ini." : "";
+  if (!curEnd) { $("count").textContent = "Tanpa batas waktu"; return; }
+  let s = Math.floor((curEnd - Date.now()) / 1000);
+  if (s <= 0) { $("count").textContent = "Waktu sudah lewat"; return; }
+  const d = Math.floor(s / 86400); s %= 86400;
+  const h = Math.floor(s / 3600); s %= 3600;
+  $("count").textContent = `${d} hari ${pad(h)}:${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+}
+setInterval(tick, 1000);
+["d", "h", "m", "s", "noEnd"].forEach(i => $(i).addEventListener("input", tick));
+$("sw").onclick = () => setActive(!active);
+
+$("btnLogin").onclick = async () => {
+  $("loginErr").textContent = "";
+  creds = { name: $("name").value, password: $("pass").value };
+  $("btnLogin").disabled = true;
+  try {
+    fill(await call("login"));
+    saveCreds(); showPanel();
+  } catch (e) { creds = null; $("loginErr").textContent = e.message; }
+  $("btnLogin").disabled = false;
+};
+$("pass").addEventListener("keydown", e => { if (e.key === "Enter") $("btnLogin").click(); });
+
+$("btnSave").onclick = async () => {
+  const msg = $("saveMsg"); msg.style.color = ""; msg.textContent = "";
+  let endIso = null;
+  if (active && !$("noEnd").checked) {
+    if (totalSec() > 0) endIso = new Date(Date.now() + totalSec() * 1000).toISOString();
+    else if (curEnd && curEnd > Date.now()) endIso = new Date(curEnd).toISOString();
+    else { msg.textContent = "Isi durasi (hari, jam, menit, detik) atau centang Tanpa batas waktu."; return; }
+  }
+  busy(true);
+  try {
+    fill(await call("save", { is_active: active, title: $("title").value, message: $("msg").value, end_at: endIso }));
+    msg.style.color = "var(--ok)"; msg.textContent = "Tersimpan. Game membaca perubahan dalam sekitar 2 detik.";
+    if (typeof adminDashboardStarted !== "undefined" && adminDashboardStarted) refreshActivityQuietly();
+  } catch (e) { msg.textContent = e.message; }
+  busy(false);
+};
+$("btnOut").onclick = () => {
+  if (typeof stopAdminRealtime === "function") stopAdminRealtime();
+  dashboardOpen = false; creds = null; clearCreds(); $("pass").value = ""; $("loginErr").textContent = ""; showLogin();
+};
+document.querySelectorAll("#nav button").forEach(b => b.addEventListener("click", () => goPage(b.dataset.go)));
+$("btnMenu").onclick = () => $("shell").classList.toggle("open");
+$("scrim").onclick = () => $("shell").classList.remove("open");
+
+function dur(sec) {
+  const p = [[86400, "hari"], [3600, "jam"], [60, "menit"], [1, "detik"]], o = [];
+  for (const [n, l] of p) { const v = Math.floor(sec / n); sec %= n; if (v) o.push(v + " " + l); }
+  return o.join(" ");
+}
+async function shift(sign) {
+  const msg = $("saveMsg"); msg.style.color = ""; msg.textContent = "";
+  const t = totalSec();
+  if (t <= 0) { msg.textContent = "Isi hari, jam, menit, atau detik dulu."; return; }
+  busy(true);
+  try {
+    const cur = await call("get");
+    if (!cur.is_active) { msg.textContent = "Maintenance belum aktif. Nyalakan saklar lalu Simpan perubahan dulu."; return; }
+    const now = Date.now();
+    const endMs = cur.end_at ? new Date(cur.end_at).getTime() : null;
+    if (sign < 0 && !endMs) { msg.textContent = "Maintenance tanpa batas waktu, tidak ada waktu yang bisa dikurangi."; return; }
+    const next = Math.max(endMs || now, now) + sign * t * 1000;
+    const row = { is_active: true, title: cur.title, message: cur.message, end_at: new Date(next).toISOString() };
+    if (next <= now) {
+      if (!confirm("Waktu akan habis dan game langsung terbuka. Lanjut?")) return;
+      row.is_active = false; row.end_at = null;
+    }
+    fill(await call("save", row));
+    msg.style.color = "var(--ok)";
+    msg.textContent = (sign > 0 ? "Waktu ditambah " : "Waktu dikurangi ") + dur(t) + ". Game membaca perubahan dalam sekitar 2 detik.";
+    if (typeof adminDashboardStarted !== "undefined" && adminDashboardStarted) refreshActivityQuietly();
+  } catch (e) { msg.textContent = e.message; }
+  finally { busy(false); }
+}
+$("btnAdd").onclick = () => shift(1);
+$("btnSub").onclick = () => shift(-1);
+
+(async () => {
+  const c = loadCreds();
+  if (!c || !c.name || !c.password) return;
+  creds = c;
+  $("login").classList.add("hide"); $("boot").classList.remove("hide");
+  try { fill(await call("login")); showPanel(); }
+  catch (e) { creds = null; showLogin(); $("loginErr").textContent = /salah/i.test(e.message) ? "" : e.message; }
+})();
+
+
+// ---------------- Google player administration: reuse the primary admin session ----------------
+const GAME_SUPABASE_URL = "https://gunzwimrxspbmiducphg.supabase.co";
+const GAME_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJndW56d2ltcnhzcGJtaWR1Y3BoZyIsInJvbGUiOiJhbm9uIiwiaWF0IjoxNzk1NjY5NDQ2LCJleHAiOjIxMTEyNDU0NDZ9.OQn69Q-IZ4k1ZyXc6hk8oBi7vFyOBfWTgRUXuKZqocY";
+const GAME_ADMIN_API = GAME_SUPABASE_URL + "/functions/v1/game-admin";
+let adminRealtimeClient = null;
+let adminRealtimeChannel = null;
+let adminRefreshTimer = null;
+let adminDashboardStarted = false;
+const admin$ = id => document.getElementById(id);
+const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pretty = value => JSON.stringify(value ?? {}, null, 2);
+const formatDate = value => value ? new Date(value).toLocaleString("id-ID") : "-";
+
+async function gameAdminRequest(action, payload = {}) {
+  if (!creds || !creds.name || !creds.password) throw new Error("Sesi admin utama tidak tersedia. Login kembali.");
+  let response;
+  try {
+    response = await fetch(GAME_ADMIN_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "apikey": GAME_SUPABASE_ANON_KEY, "Authorization": "Bearer " + GAME_SUPABASE_ANON_KEY },
+      body: JSON.stringify({ action, admin_credentials: { name: creds.name, password: creds.password }, ...payload })
+    });
+  } catch (_) { throw new Error("Tidak bisa terhubung ke server. Periksa internet."); }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result.ok === false) throw new Error(result.error || "Permintaan admin gagal.");
+  return result.data;
+}
+
+
+function assignInput(id, value) {
+  const element = admin$(id);
+  if (element) element.value = value == null ? "" : String(value);
+}
+function requiredReason(id) {
+  const element = admin$(id);
+  const value = element ? element.value.trim() : "";
+  if (value.length < 4) throw new Error("Isi alasan perubahan minimal 4 karakter.");
+  return value;
+}
+async function withAdminButton(buttonId, messageId, work) {
+  const button = admin$(buttonId);
+  if (!button) throw new Error("Tombol admin tidak ditemukan.");
+  button.disabled = true;
+  try {
+    await work();
+    if (messageId && admin$(messageId)) admin$(messageId).textContent = "";
+  } catch (error) {
+    alert(error && error.message ? error.message : "Operasi gagal.");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function switchAdminPage(showData) { goPage(showData ? "pemain" : "maintenance"); }
+function stopAdminRealtime() {
+  if (adminRefreshTimer) { clearInterval(adminRefreshTimer); adminRefreshTimer = null; }
+  if (adminRenderTimer) { clearInterval(adminRenderTimer); adminRenderTimer = null; }
+  if (adminRealtimeClient && adminRealtimeChannel) {
+    adminRealtimeClient.removeChannel(adminRealtimeChannel).catch(() => {});
+  }
+  adminRealtimeChannel = null;
+  adminDashboardStarted = false;
+}
+// v1.1.3: saldo pemain dipasang LANGSUNG dari siaran (tanpa ambil ulang daftar) sehingga perubahan
+// (mis. beli senjata 60 Koin: 380 -> 320) tampil seketika. Siaran jenis lain tetap memuat ulang data terkait.
+let activityDebounce = null;
+function scheduleActivityRefresh() {
+  if (activityDebounce) return;
+  activityDebounce = setTimeout(() => { activityDebounce = null; loadGoogleActivity().catch(() => {}); }, 700);
+}
+function handleAdminBroadcast(p) {
+  // v1.4.1: APK melapor nasib item surat di panel Pesan -> Riwayat Surat berubah sendiri (tanpa tombol Muat ulang Surat).
+  if (p.resource === "mail_delivery") { loadPlayerMail(true).catch(() => {}); scheduleActivityRefresh(); return; }
+  if (p.resource === "wallet" && p.player_uuid && p.wallet) {
+    const row = playersCache.find(x => x.player_uuid === p.player_uuid);
+    if (row) {
+      // v1.4.3: siaran yang tiba terlambat (lebih tua dari saldo yang sudah tampil) diabaikan.
+      const have = Date.parse(row.native_wallet?.server_received_at || "") || 0;
+      const got = Date.parse(p.wallet?.server_received_at || p.last_seen_at || "") || 0;
+      if (p.stale === true || (have && got && got < have)) return;
+      row.native_wallet = Object.assign({}, row.native_wallet || {}, p.wallet);
+      if (p.last_seen_at) row.last_seen_at = p.last_seen_at;
+      lastWalletFlash = p.changed ? p.player_uuid : null;
+      renderPlayers();
+      if (p.changed) scheduleActivityRefresh();
+      return;
+    }
+  }
+  const jobs = [loadGooglePlayers(), loadPlayerMail(), loadGoogleActivity(), loadRewardClaims()];
+  if (/reward_code/.test(String(p.resource || ""))) jobs.push(loadRewardCodes());
+  Promise.allSettled(jobs);
+}
+let lastWalletFlash = null, adminRenderTimer = null;
+async function startAdminRealtime() {
+  if (adminDashboardStarted) return;
+  adminDashboardStarted = true;
+  if (window.supabase && window.supabase.createClient) {
+    adminRealtimeClient = window.supabase.createClient(GAME_SUPABASE_URL, GAME_SUPABASE_ANON_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+    adminRealtimeChannel = adminRealtimeClient.channel("google-admin-dashboard")
+      .on("broadcast", { event: "google_player_changed" }, msg => handleAdminBroadcast((msg && msg.payload) || {}))
+      .subscribe(status => {
+        admin$("googleRealtimeStatus").textContent = "Realtime: " + status;
+      });
+  } else {
+    admin$("googleRealtimeStatus").textContent = "Realtime: CDN tidak tersedia; memakai refresh berkala";
+  }
+  // Fallback polling makes dashboard recover after missed or disconnected broadcasts.
+  adminRefreshTimer = setInterval(() => {
+    if (dashboardOpen && currentPage !== "maintenance" && creds) {
+      Promise.allSettled([loadGooglePlayers(), loadPlayerMail(), loadGoogleActivity(), loadRewardClaims()]);
+    }
+  }, 10000);
+  // Status Online kedaluwarsa sendiri bila pemain berhenti melapor.
+  adminRenderTimer = setInterval(() => { if (dashboardOpen && playersCache.length && currentPage === "pemain") { lastWalletFlash = null; renderPlayers(); } }, 5000);
+}
+async function openPlayerDashboard() {
+  if (dashboardLoading) return;
+  dashboardLoading = true;
+  admin$("googlePlayersStatus").textContent = "Memeriksa sesi admin utama...";
+  try {
+    const me = await gameAdminRequest("whoami");
+    admin$("adminWhoami").textContent = "Admin: " + (me.admin.email || me.admin.user_id) + " • peran: " + me.admin.role;
+    await Promise.all([loadGooglePlayers(), loadRewardCodes(), loadRewardClaims(), loadPlayerMail(), loadGoogleActivity()]);
+    dashboardOpen = true;
+    await startAdminRealtime();
+    await Promise.allSettled([loadCaveBossAdmin(), loadEventStoreAdmin(), loadErrorLogs(true)]);
+  } catch (e) {
+    admin$("googlePlayersStatus").textContent = e.message;
+    admin$("playerMailStatus").textContent = e.message;
+    admin$("googlePlayerRows").innerHTML = `<tr><td colspan="11">${escapeHtml(e.message)}</td></tr>`;
+  } finally { dashboardLoading = false; }
+}
+
+// ---------------- Google player directory + reward codes (v17.13) ----------------
+function safeImageUrl(value) {
+  try { const u = new URL(String(value || "")); return u.protocol === "https:" ? u.href : ""; }
+  catch { return ""; }
+}
+let playersCache = [];
+const fmtNum = v => Number(v || 0).toLocaleString("id-ID");
+function playerWallet(p) {
+  // v1.4.3: saldo pemain MENGIKUTI GAME. Bila ada pengamatan native, selalu itu yang dipakai (dulu saldo cloud yang
+  // lebih baru ikut menang sehingga angka kadang "kembali" ke nilai lama / tidak berkurang setelah beli).
+  if (p.native_wallet) {
+    const n = Object.assign({}, p.native_wallet);
+    if (n.event_eyes === undefined || n.event_eyes === null) n.event_eyes = p.economy?.event_eyes ?? 0;
+    return n;
+  }
+  return p.economy || {};
+}
+function isOnline(p) { const t = p.last_seen_at ? new Date(p.last_seen_at).getTime() : 0; return !!t && Date.now() - t < 30000; } // v1.1.3: game melapor tiap <=10 dtk
+function renderPlayers() {
+  const q = (admin$("playerSearch").value || "").trim().toLowerCase();
+  const sort = admin$("playerSort").value;
+  let list = playersCache.filter(p => !q || [p.nickname, p.google_name, p.email, p.player_id].some(v => String(v ?? "").toLowerCase().includes(q)));
+  const idNum = p => { const n = Number(p.player_id); return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER; };
+  list = list.slice().sort((a, b) => sort === "coins" ? (playerWallet(b).coins || 0) - (playerWallet(a).coins || 0)
+    : sort === "crystals" ? (playerWallet(b).crystals || 0) - (playerWallet(a).crystals || 0)
+    : sort === "recent" ? (Date.parse(b.last_seen_at || "") || 0) - (Date.parse(a.last_seen_at || "") || 0)
+    : idNum(a) - idNum(b));
+  const all = playersCache, online = all.filter(isOnline).length;
+  const sum = k => all.reduce((t, p) => t + (Number(playerWallet(p)[k]) || 0), 0);
+  admin$("playerStats").innerHTML = [["Total pemain", all.length], ["Online", online], ["Total Koin", sum("coins")], ["Total DM", sum("crystals")], ["Total Goblin", sum("goblin_coins")], ["Total Mata", sum("event_eyes")]]
+    .map(([l, v]) => `<div class="stat"><b>${fmtNum(v)}</b><span>${l}</span></div>`).join("");
+  admin$("googlePlayerRows").innerHTML = list.length ? list.map((p, i) => {
+    const e = playerWallet(p);
+    const avatar = safeImageUrl(p.avatar_url);
+    const avatarHtml = avatar ? `<img src="${escapeHtml(avatar)}" alt="Avatar Google" loading="lazy" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px">` : "";
+    return `<tr${lastWalletFlash && p.player_uuid === lastWalletFlash ? ' class="flashRow"' : ''}><td>${i + 1}</td><td>${avatarHtml}<b>${escapeHtml(p.nickname || p.google_name || "Belum dibuat")}</b></td><td><b>${escapeHtml(p.player_id ?? "-")}</b></td><td class="num">${fmtNum(e.coins)}</td><td class="num"><b>${fmtNum(e.crystals)}</b></td><td class="num">${fmtNum(e.goblin_coins)}</td><td class="num">${fmtNum(e.meat)}/24</td><td class="num">${fmtNum(e.event_eyes)}</td><td>${escapeHtml(p.email || "-")}${p.email_verified ? "" : '<br><span class="mini">Belum terverifikasi</span>'}</td><td>${isOnline(p) ? "<b>Online</b>" : "Terakhir: " + escapeHtml(formatDate(p.last_seen_at))}</td><td><button type="button" class="ghost mailToPlayer" data-uuid="${escapeHtml(p.player_uuid || "")}">Kirim Surat</button> <button type="button" class="danger delPlayerBtn" data-uuid="${escapeHtml(p.player_uuid || "")}">Hapus Akun</button></td></tr>`;
+  }).join("") : `<tr><td colspan="11">${all.length ? "Tidak ada pemain yang cocok dengan pencarian." : "Belum ada pemain Google. Pemain akan tampil otomatis setelah login Google dan menyelesaikan profil."}</td></tr>`;
+  if (typeof renderMailPlayers === "function") renderMailPlayers();
+  admin$("googlePlayerRows").querySelectorAll(".delPlayerBtn").forEach(btn => btn.onclick = () => {
+    const p = playersCache.find(x => x.player_uuid === btn.getAttribute("data-uuid")); if (p) openDeletePlayer(p);
+  });
+  admin$("googlePlayerRows").querySelectorAll(".mailToPlayer").forEach(btn => btn.onclick = () => {
+    setMailPlayer(btn.getAttribute("data-uuid") || "");
+    goPage("surat");
+    admin$("mailSubject").focus();
+  });
+}
+async function loadGooglePlayers() {
+  const status = admin$("googlePlayersStatus");
+  status.textContent = "Memuat seluruh akun Google...";
+  admin$("btnGooglePlayersRefresh").disabled = true;
+  try {
+    const result = await gameAdminRequest("list_google_players");
+    playersCache = Array.isArray(result.players) ? result.players : [];
+    status.textContent = `${playersCache.length.toLocaleString("id-ID")} pemain dimuat${result.truncated ? " (mencapai batas tampilan)" : ""}.`;
+    renderPlayers();
+  } catch (e) {
+    status.textContent = e.message;
+    admin$("googlePlayerRows").innerHTML = `<tr><td colspan="11">${escapeHtml(e.message)}</td></tr>`;
+  } finally { admin$("btnGooglePlayersRefresh").disabled = false; }
+}
+admin$("playerSearch").addEventListener("input", renderPlayers);
+admin$("playerSort").addEventListener("change", renderPlayers);
+function localDateTimeToIso(id) {
+  const value = admin$(id).value;
+  return value ? new Date(value).toISOString() : null;
+}
+// v17.14.19: tampilkan hadiah kode dalam bahasa game (Mata Event, Kristal, Koin, Koin Goblin).
+function formatRewardConfig(r) {
+  r = r || {};
+  const parts = [["event_eyes","Mata Event"],["crystals","Kristal"],["coins","Koin"],["goblin_coins","Koin Goblin"],["meat","Daging"]]
+    .filter(([k]) => Number(r[k]) > 0).map(([k,l]) => `${l} ${Number(r[k]).toLocaleString("id-ID")}`);
+  return parts.length ? parts.join(" • ") : "-";
+}
+let rewardCodesCache = [];
+async function loadRewardCodes() {
+  const rows = admin$("rewardCodeRows");
+  rows.innerHTML = `<tr><td colspan="6">Memuat kode hadiah...</td></tr>`;
+  try {
+    const codes = await gameAdminRequest("list_reward_codes");
+    rewardCodesCache = Array.isArray(codes) ? codes : [];
+    rows.innerHTML = codes.length ? codes.map(c => `<tr>
+      <td><b>${escapeHtml(c.code)}</b><br><button type="button" class="ghost copyRewardCode" data-code="${escapeHtml(c.code)}">Salin kode</button></td>
+      <td>${escapeHtml(formatRewardConfig(c.reward_config))}</td>
+      <td>${escapeHtml(c.uses_count ?? 0)} / ${escapeHtml(c.max_uses ?? 0)}</td>
+      <td>${c.enabled ? "Aktif" : "Nonaktif"}</td>
+      <td>${escapeHtml(formatDate(c.starts_at))}<br>${escapeHtml(formatDate(c.expires_at))}</td>
+      <td><div class="codeActions"><button type="button" class="${c.enabled ? "ghost" : ""} toggleRewardCode" data-id="${escapeHtml(c.code_id)}" data-enabled="${c.enabled ? "false" : "true"}">${c.enabled ? "Nonaktifkan" : "Aktifkan"}</button><button type="button" class="ghost editRewardCode" data-id="${escapeHtml(c.code_id)}">Edit</button><button type="button" class="danger delRewardCode" data-id="${escapeHtml(c.code_id)}">Hapus</button></div></td>
+    </tr>`).join("") : `<tr><td colspan="6">Belum ada kode hadiah.</td></tr>`;
+    rows.querySelectorAll(".copyRewardCode").forEach(btn => btn.onclick = async () => {
+      const code = btn.getAttribute("data-code") || "";
+      try { await navigator.clipboard.writeText(code); admin$("rewardCodeStatus").textContent = `Kode ${code} berhasil disalin.`; }
+      catch { admin$("rewardCodeStatus").textContent = `Salin manual kode: ${code}`; }
+    });
+    rows.querySelectorAll(".editRewardCode").forEach(btn => btn.onclick = () => {
+      const c = rewardCodesCache.find(x => x.code_id === btn.getAttribute("data-id")); if (c) openEditRewardCode(c);
+    });
+    rows.querySelectorAll(".delRewardCode").forEach(btn => btn.onclick = () => {
+      const c = rewardCodesCache.find(x => x.code_id === btn.getAttribute("data-id")); if (c) openDeleteRewardCode(c);
+    });
+    rows.querySelectorAll(".toggleRewardCode").forEach(btn => btn.onclick = async () => {
+      const enabled = btn.getAttribute("data-enabled") === "true";
+      const reason = prompt(`Alasan ${enabled ? "mengaktifkan" : "menonaktifkan"} kode (minimal 4 karakter):`);
+      if (!reason || reason.trim().length < 4) return;
+      btn.disabled = true;
+      try { await gameAdminRequest("set_reward_code_enabled", {code_id:btn.getAttribute("data-id"), enabled, reason:reason.trim()}); await loadRewardCodes(); refreshActivityQuietly(); }
+      catch(e) { admin$("rewardCodeStatus").textContent = e.message; btn.disabled = false; }
+    });
+  } catch (e) { rows.innerHTML = `<tr><td colspan="6">${escapeHtml(e.message)}</td></tr>`; }
+}
+// v1.1.3: Edit & Hapus Kode Hadiah.
+function isoToLocalInput(iso) {
+  if (!iso) return "";
+  const d = new Date(iso); if (isNaN(d.getTime())) return "";
+  const p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+let editCodeTarget = null, delCodeTarget = null;
+function openEditRewardCode(c) {
+  editCodeTarget = c;
+  const r = c.reward_config || {};
+  admin$("editCodeValue").value = c.code || "";
+  admin$("editCodeMaxUses").value = c.max_uses ?? 1;
+  admin$("editEyes").value = Number(r.event_eyes || 0);
+  admin$("editDM").value = Number(r.crystals || 0);
+  admin$("editCoins").value = Number(r.coins || 0);
+  admin$("editGoblin").value = Number(r.goblin_coins || 0);
+  admin$("editStartsAt").value = isoToLocalInput(c.starts_at);
+  admin$("editExpiresAt").value = isoToLocalInput(c.expires_at);
+  admin$("editCodeReason").value = ""; admin$("editCodeStatus").textContent = "";
+  admin$("editCodeDlg").showModal();
+}
+admin$("btnEditCodeCancel").onclick = () => admin$("editCodeDlg").close();
+admin$("btnEditCodeSave").onclick = async () => {
+  const st = admin$("editCodeStatus"), btn = admin$("btnEditCodeSave");
+  if (!editCodeTarget) return;
+  const reason = admin$("editCodeReason").value.trim();
+  if (reason.length < 4) { st.textContent = "Alasan wajib diisi (minimal 4 karakter)."; return; }
+  btn.disabled = true; st.textContent = "Menyimpan perubahan...";
+  try {
+    // Pertahankan kunci hadiah lain di kode (mis. daging); hanya empat kolom form yang ditimpa.
+    const reward = Object.assign({}, editCodeTarget.reward_config || {}, {
+      coins: Number(admin$("editCoins").value || 0), crystals: Number(admin$("editDM").value || 0),
+      goblin_coins: Number(admin$("editGoblin").value || 0), event_eyes: Number(admin$("editEyes").value || 0),
+    });
+    await gameAdminRequest("update_reward_code", {
+      code_id: editCodeTarget.code_id, code: admin$("editCodeValue").value.trim().toUpperCase(), reward_config: reward,
+      max_uses: Number(admin$("editCodeMaxUses").value || 1),
+      starts_at: localDateTimeToIso("editStartsAt"), expires_at: localDateTimeToIso("editExpiresAt"), reason,
+    });
+    admin$("editCodeDlg").close();
+    admin$("rewardCodeStatus").textContent = `Kode ${editCodeTarget.code} berhasil diubah. Klaim berikutnya memakai hadiah yang baru.`;
+    editCodeTarget = null;
+    await loadRewardCodes(); refreshActivityQuietly();
+  } catch (e) { st.textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+function openDeleteRewardCode(c) {
+  delCodeTarget = c;
+  admin$("delCodeInfo").textContent = `${c.code} • ${formatRewardConfig(c.reward_config)} • sudah diklaim ${c.uses_count ?? 0} kali`;
+  admin$("delCodeConfirm").value = ""; admin$("delCodeReason").value = ""; admin$("delCodeStatus").textContent = "";
+  admin$("delCodeDlg").showModal();
+}
+admin$("btnDelCodeCancel").onclick = () => admin$("delCodeDlg").close();
+admin$("btnDelCodeConfirm").onclick = async () => {
+  const st = admin$("delCodeStatus"), btn = admin$("btnDelCodeConfirm");
+  if (!delCodeTarget) return;
+  const typed = admin$("delCodeConfirm").value.trim().toUpperCase();
+  if (typed !== delCodeTarget.code) { st.textContent = "Kode yang diketik tidak cocok."; return; }
+  const reason = admin$("delCodeReason").value.trim();
+  if (reason.length < 4) { st.textContent = "Alasan wajib diisi (minimal 4 karakter)."; return; }
+  btn.disabled = true; st.textContent = "Menghapus kode...";
+  try {
+    const res = await gameAdminRequest("delete_reward_code", { code_id: delCodeTarget.code_id, confirm_code: typed, reason });
+    admin$("delCodeDlg").close();
+    admin$("rewardCodeStatus").textContent = `Kode ${res.code} dihapus (${res.claims_removed} riwayat klaim ikut terhapus).`;
+    delCodeTarget = null;
+    await Promise.all([loadRewardCodes(), loadRewardClaims()]); refreshActivityQuietly();
+  } catch (e) { st.textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+// v1.0.9: riwayat klaim kode (akun tersimpan permanen; klaim tanpa login tampil sebagai Tamu sampai perangkatnya masuk).
+async function loadRewardClaims() {
+  const rows = admin$("rewardClaimRows");
+  if (!rows) return;
+  if (/Belum dimuat/.test(rows.textContent)) rows.innerHTML = `<tr><td colspan="5">Memuat riwayat klaim...</td></tr>`;
+  try {
+    const claims = await gameAdminRequest("list_reward_code_claims");
+    rows.innerHTML = claims.length ? claims.map(c => {
+      const who = c.player_uuid
+        ? `<b>${escapeHtml(c.nickname || "-")}</b>${c.player_id ? ` (ID ${escapeHtml(c.player_id)})` : ""}`
+        : `<b>Tamu</b> (perangkat ${escapeHtml(c.device_short || "-")})`;
+      const status = c.player_uuid
+        ? (c.attached_at ? `Akun (dulu tamu, dipindah ${escapeHtml(formatDate(c.attached_at))})` : "Akun")
+        : "Tamu — belum masuk akun";
+      return `<tr><td>${escapeHtml(formatDate(c.claimed_at))}</td><td><b>${escapeHtml(c.code)}</b></td><td>${who}</td><td>${escapeHtml(formatRewardConfig(c.reward))}</td><td>${status}</td></tr>`;
+    }).join("") : `<tr><td colspan="5">Belum ada klaim kode.</td></tr>`;
+  } catch (e) { rows.innerHTML = `<tr><td colspan="5">${escapeHtml(e.message)}</td></tr>`; }
+}
+// v17.14.17: label Indonesia untuk kode aktivitas. Kode yang belum terdaftar tetap tampil apa adanya.
+const ACTIVITY_LABELS = {
+  google_login: "Pemain masuk (login)", profile_completed: "Pemain menyelesaikan pendaftaran",
+  meat_purchased: "Pemain membeli daging", meat_consumed: "Pemain memakai daging",
+  reward_code_claimed: "Pemain menukar kode hadiah", mail_claimed: "Pemain mengklaim Surat",
+  native_wallet_observed: "Saldo game berubah (terpantau)",
+  mail_delivery: "Item Surat dilaporkan APK (masuk/ditolak/tertunda di Pesan game)", mail_sent: "Admin mengirim Surat", reward_code_created: "Admin membuat kode hadiah",
+  reward_code_enabled: "Admin mengaktifkan kode hadiah", reward_code_updated: "Admin mengubah kode hadiah", reward_code_deleted: "Admin menghapus kode hadiah", reward_code_disabled: "Admin menonaktifkan kode hadiah",
+  admin_save_cave_boss_schedule: "Admin menyimpan jadwal Boss Gua", admin_trigger_cave_boss_now: "Admin memanggil Boss Gua sekarang",
+  admin_clear_cave_boss_override: "Admin menghentikan override Boss Gua", admin_save_event_store: "Admin menyimpan Event Shop",
+  maintenance_on: "Admin mengaktifkan maintenance", maintenance_off: "Admin menonaktifkan maintenance"
+};
+const DETAIL_LABELS = {
+  reason: "Alasan", subject: "Judul", recipient_email: "Penerima", code: "Kode", max_uses: "Maks. klaim",
+  coins: "Koin", crystals: "DM", goblin_coins: "Goblin", meat: "Daging", boss_id: "ID Boss", boss_name: "Nama Boss",
+  difficulty: "Kesulitan", hp_multiplier: "Pengali HP", duration_minutes: "Durasi (menit)", slot_aktif: "Slot aktif",
+  total_slot: "Total slot", title: "Judul", enabled: "Aktif", recurrence: "Pengulangan", item_count: "Jumlah item",
+  message: "Pesan", end_at: "Selesai", mail_id: "ID Surat", source_action: "Sumber"
+};
+function formatActivityDetail(details) {
+  if (!details || typeof details !== "object") return "-";
+  const parts = [];
+  const walk = (obj, prefix) => {
+    for (const [k, v] of Object.entries(obj)) {
+      if (v === "" || v === null || v === undefined || k === "completed") continue;
+      if (v && typeof v === "object" && !Array.isArray(v)) { walk(v, prefix); continue; }
+      let shown = Array.isArray(v) ? v.join(", ") : v === true ? "ya" : v === false ? "tidak" : String(v);
+      if (k === "end_at") shown = formatDate(v);
+      parts.push((DETAIL_LABELS[k] || k) + ": " + shown);
+    }
+  };
+  walk(details, "");
+  return parts.length ? parts.join(" • ") : "-";
+}
+let activityItemsCache = [];
+function renderGoogleActivity() {
+  const rows = admin$("googleActivityRows");
+  const status = admin$("googleActivityStatus");
+  if (!rows || !status) return;
+  const actorFilter = (admin$("activityActorFilter") || {}).value || "";
+  const needle = ((admin$("activitySearch") || {}).value || "").trim().toLowerCase();
+  const items = activityItemsCache.filter(a => {
+    if (actorFilter && a.actor_type !== actorFilter) return false;
+    if (!needle) return true;
+    const hay = [a.actor_email, a.player?.nickname, a.player?.player_id, a.action, ACTIVITY_LABELS[a.action], formatActivityDetail(a.details)].join(" ").toLowerCase();
+    return hay.includes(needle);
+  });
+  status.textContent = `${items.length.toLocaleString("id-ID")} dari ${activityItemsCache.length.toLocaleString("id-ID")} aktivitas terbaru`;
+  rows.innerHTML = items.length ? items.map(a => {
+    const actor = a.actor_type === "admin" ? "Admin" : "Pemain";
+    const who = a.player?.nickname || a.player?.player_id || "-";
+    const label = ACTIVITY_LABELS[a.action] || a.action || "-";
+    return `<tr><td>${escapeHtml(formatDate(a.created_at))}</td><td>${actor}</td><td>${escapeHtml(a.actor_email || "-")}</td><td>${escapeHtml(who)}</td><td title="${escapeHtml(a.action || "")}">${escapeHtml(label)}</td><td title="${escapeHtml(JSON.stringify(a.details || {}))}">${escapeHtml(formatActivityDetail(a.details))}</td></tr>`;
+  }).join("") : `<tr><td colspan="6">${activityItemsCache.length ? "Tidak ada aktivitas yang cocok dengan filter." : "Belum ada aktivitas tercatat."}</td></tr>`;
+}
+async function loadGoogleActivity() {
+  const rows = admin$("googleActivityRows");
+  const status = admin$("googleActivityStatus");
+  if (!rows || !status) return;
+  status.textContent = "Memuat aktivitas...";
+  try {
+    const result = await gameAdminRequest("list_google_activity");
+    activityItemsCache = Array.isArray(result.activities) ? result.activities : [];
+    renderGoogleActivity();
+  } catch (e) {
+    status.textContent = e.message;
+    rows.innerHTML = `<tr><td colspan="6">${escapeHtml(e.message)}</td></tr>`;
+  }
+}
+// Perintah admin berhasil -> feed aktivitas ikut segar (cadangan bila broadcast terlewat).
+const refreshActivityQuietly = () => { if (creds) loadGoogleActivity().catch(() => {}); };
+admin$("activityActorFilter").onchange = renderGoogleActivity;
+admin$("activitySearch").oninput = renderGoogleActivity;
+admin$("btnGoogleActivityRefresh").onclick = loadGoogleActivity;
+
+admin$("btnGooglePlayersRefresh").onclick = loadGooglePlayers;
+admin$("btnRewardCodesRefresh").onclick = loadRewardCodes;
+admin$("btnRewardClaimsRefresh").onclick = loadRewardClaims;
+admin$("btnCreateRewardCode").onclick = async () => {
+  const btn = admin$("btnCreateRewardCode"), status = admin$("rewardCodeStatus");
+  btn.disabled = true; status.textContent = "Membuat kode hadiah...";
+  try {
+    const reward = {
+      coins: Number(admin$("rewardCoins").value || 0),
+      crystals: Number(admin$("rewardDM").value || 0),
+      goblin_coins: Number(admin$("rewardGoblin").value || 0),
+      event_eyes: Number(admin$("rewardEyes").value || 0),
+    };
+    const data = await gameAdminRequest("create_reward_code", {
+      code:admin$("rewardCodeValue").value.trim().toUpperCase(), reward_config:reward,
+      max_uses:Number(admin$("rewardCodeMaxUses").value || 1),
+      starts_at:localDateTimeToIso("rewardStartsAt"), expires_at:localDateTimeToIso("rewardExpiresAt"),
+      reason:admin$("rewardCodeReason").value.trim()
+    });
+    status.textContent = `Kode ${data.code} berhasil dibuat. Gunakan tombol Salin kode untuk membagikannya.`;
+    try { await navigator.clipboard.writeText(data.code); status.textContent += " Kode juga sudah disalin."; } catch {}
+    admin$("rewardCodeValue").value = ""; admin$("rewardCodeReason").value = "";
+    await loadRewardCodes();
+    await loadRewardClaims();
+    refreshActivityQuietly();
+  } catch(e) { status.textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+
+
+
+
+// ---------------- v1.1.4: Error & Log per kategori ----------------
+const ERR_LABELS = { edge_player: "Edge: Pemain", edge_admin: "Edge: Admin", auth: "Login / Sesi", database: "Database", game_crash: "Game Crash", game_error: "Error Game" };
+let errCategory = "", errRowsCache = [], errCounts = {}, errTimer = null;
+function updateErrBadge() {
+  const open = Object.values(errCounts).reduce((t, c) => t + (c.open || 0), 0);
+  const b = admin$("navErrBadge");
+  if (!b) return;
+  b.textContent = open > 99 ? "99+" : String(open);
+  b.classList.toggle("hide", open === 0);
+}
+function renderErrCats() {
+  const total = Object.values(errCounts).reduce((t, c) => ({ total: t.total + c.total, open: t.open + c.open }), { total: 0, open: 0 });
+  const chip = (key, label, c) => `<button type="button" class="${errCategory === key ? "on" : "ghost"}" data-cat="${key}">${label} <b class="${c.open ? "open" : ""}">${c.open}</b><span class="mini">/${c.total}</span></button>`;
+  admin$("errCats").innerHTML = chip("", "Semua", total) + Object.keys(ERR_LABELS).map(k => chip(k, ERR_LABELS[k], errCounts[k] || { total: 0, open: 0 })).join("");
+  admin$("errCats").querySelectorAll("button").forEach(b => b.onclick = () => { errCategory = b.dataset.cat; loadErrorLogs(); });
+  const named = errCategory ? ERR_LABELS[errCategory] : "semua kategori";
+  admin$("btnErrResolveCat").textContent = errCategory ? `Tandai "${named}" selesai` : "Tandai semua selesai";
+  admin$("btnErrDeleteCat").textContent = errCategory ? `Hapus yang selesai ("${named}")` : "Hapus yang selesai (semua)";
+}
+function renderErrRows() {
+  const q = (admin$("errSearch").value || "").trim().toLowerCase();
+  const list = errRowsCache.filter(r => !q || [r.message, r.action, r.source, r.player_name, r.app_version].some(v => String(v ?? "").toLowerCase().includes(q)));
+  admin$("errRows").innerHTML = list.length ? list.map(r => `<tr class="${r.resolved ? "errDone" : ""}" data-id="${r.id}">
+    <td>${escapeHtml(formatDate(r.last_at))}${r.occurrences > 1 ? `<div class="mini">pertama: ${escapeHtml(formatDate(r.created_at))}</div>` : ""}</td>
+    <td><span class="errTag ${escapeHtml(r.category)}">${escapeHtml(ERR_LABELS[r.category] || r.category)}</span></td>
+    <td><b>${escapeHtml(r.source || "-")}</b><div class="mini">${escapeHtml(r.action || "")}${r.status_code ? " • HTTP " + r.status_code : ""}</div></td>
+    <td>${escapeHtml(r.message)}${r.app_version ? `<div class="mini">APK ${escapeHtml(r.app_version)}</div>` : ""}</td>
+    <td>${escapeHtml(r.player_name || "-")}</td>
+    <td><b>${fmtNum(r.occurrences)}</b></td>
+    <td style="white-space:nowrap"><button class="ghost errDetailBtn" data-id="${r.id}">Detail</button> <button class="ghost errResolveBtn" data-id="${r.id}" data-r="${r.resolved ? "0" : "1"}">${r.resolved ? "Buka lagi" : "Selesai"}</button> <button class="ghost errDelBtn" data-id="${r.id}">Hapus</button></td>
+  </tr>`).join("") : `<tr><td colspan="7">${errRowsCache.length ? "Tidak ada log yang cocok dengan pencarian." : "Tidak ada log di kategori ini. 👍"}</td></tr>`;
+  const tb = admin$("errRows");
+  tb.querySelectorAll(".errDetailBtn").forEach(b => b.onclick = () => toggleErrDetail(Number(b.dataset.id), b));
+  tb.querySelectorAll(".errResolveBtn").forEach(b => b.onclick = () => errAction("resolve_error_logs", { ids: [Number(b.dataset.id)], resolved: b.dataset.r === "1" }));
+  tb.querySelectorAll(".errDelBtn").forEach(b => b.onclick = () => { if (confirm("Hapus log ini?")) errAction("delete_error_logs", { ids: [Number(b.dataset.id)] }); });
+}
+async function toggleErrDetail(id, btn) {
+  const row = admin$("errRows").querySelector(`tr[data-id="${id}"]`);
+  if (!row) return;
+  const next = row.nextElementSibling;
+  if (next && next.classList.contains("errDetailRow")) { next.remove(); return; }
+  btn.disabled = true;
+  try {
+    const r = await gameAdminRequest("get_error_log", { id });
+    const lines = [
+      `ID log: ${r.id}`, `Kategori: ${ERR_LABELS[r.category] || r.category}`, `Sumber: ${r.source} • Aksi: ${r.action}${r.status_code ? " • HTTP " + r.status_code : ""}`,
+      `Pemain: ${r.player_name || "-"} ${r.player_uuid || ""}`, `Perangkat: ${r.device_id || "-"} • APK: ${r.app_version || "-"}`,
+      `Pertama: ${formatDate(r.created_at)} • Terakhir: ${formatDate(r.last_at)} • Jumlah: ${r.occurrences}`, "", r.message, "", r.detail || "(tanpa detail)"
+    ].join("\n");
+    const tr = document.createElement("tr");
+    tr.className = "errDetailRow";
+    tr.innerHTML = `<td colspan="7"><pre class="errDetail"></pre><button class="ghost errCopy" type="button">Salin</button></td>`;
+    tr.querySelector("pre").textContent = lines;
+    tr.querySelector(".errCopy").onclick = async () => { try { await navigator.clipboard.writeText(lines); tr.querySelector(".errCopy").textContent = "Tersalin ✓"; } catch { tr.querySelector(".errCopy").textContent = "Gagal menyalin"; } };
+    row.after(tr);
+  } catch (e) { admin$("errStatus").textContent = e.message; }
+  finally { btn.disabled = false; }
+}
+async function errAction(action, payload) {
+  try {
+    const res = await gameAdminRequest(action, payload);
+    admin$("errStatus").textContent = res.deleted != null ? `${res.deleted} log dihapus.` : `${res.updated} log diperbarui.`;
+    await loadErrorLogs(true);
+  } catch (e) { admin$("errStatus").textContent = e.message; }
+}
+async function loadErrorLogs(keepStatus) {
+  const status = admin$("errStatus");
+  if (!status) return;
+  if (!keepStatus) status.textContent = "Memuat log...";
+  try {
+    const res = await gameAdminRequest("list_error_logs", { category: errCategory || undefined, only_open: admin$("errOnlyOpen").checked, limit: 200 });
+    errRowsCache = Array.isArray(res.rows) ? res.rows : [];
+    errCounts = res.counts || {};
+    renderErrCats(); renderErrRows(); updateErrBadge();
+    if (!keepStatus) status.textContent = `${errRowsCache.length} log ditampilkan (${errCategory ? ERR_LABELS[errCategory] : "semua kategori"}).`;
+  } catch (e) {
+    status.textContent = /game_error_logs|game_log_error|Operasi database gagal/i.test(e.message)
+      ? "Tabel log belum ada: jalankan SQL GABUNGAN v1_1_4 di Supabase lebih dulu. (" + e.message + ")" : e.message;
+    admin$("errRows").innerHTML = `<tr><td colspan="7">${escapeHtml(status.textContent)}</td></tr>`;
+  }
+}
+admin$("btnErrRefresh").onclick = () => loadErrorLogs();
+admin$("errOnlyOpen").onchange = () => loadErrorLogs();
+admin$("errSearch").oninput = renderErrRows;
+admin$("btnErrResolveCat").onclick = () => {
+  if (errCategory) errAction("resolve_error_logs", { category: errCategory, resolved: true });
+  else errAction("resolve_error_logs", { ids: errRowsCache.filter(r => !r.resolved).map(r => r.id), resolved: true });
+};
+admin$("btnErrDeleteCat").onclick = () => {
+  if (!confirm("Hapus semua log yang sudah ditandai selesai" + (errCategory ? ` di "${ERR_LABELS[errCategory]}"` : "") + "?")) return;
+  errAction("delete_error_logs", errCategory ? { category: errCategory, only_resolved: true } : { all: true, only_resolved: true });
+};
+admin$("btnErrDeleteAll").onclick = () => {
+  if (!confirm("Hapus SEMUA log error (semua kategori)? Tidak bisa dibatalkan.")) return;
+  errAction("delete_error_logs", { all: true });
+};
+// Segarkan otomatis tiap 15 detik selama halaman ini terbuka; lencana merah di menu dicek tiap 60 detik.
+errTimer = setInterval(() => {
+  if (!creds || !dashboardOpen) return;
+  if (currentPage === "error") loadErrorLogs(true).catch(() => {});
+}, 15000);
+setInterval(() => { if (creds && dashboardOpen && currentPage !== "error") gameAdminRequest("list_error_logs", { limit: 1, only_open: true }).then(r => { errCounts = r.counts || errCounts; updateErrBadge(); }).catch(() => {}); }, 60000);
+
+// ---------------- In-game Surat: mail is not sent as an email ----------------
+// v1.3.9: status pengiriman item ke panel Pesan game, dilaporkan APK 1.3.9+ (server: aksi report_mail_delivery).
+function mailDeliveryHtml(m) {
+  const r = m.reward_config || {};
+  if (!(Array.isArray(r.gear) && r.gear.length)) return "";
+  const d = m.delivery;
+  if (!d) return m.claimed_at ? "<br><b>Belum ada laporan dari game</b><br><span class=\"mini\">APK lama (sebelum 1.3.9) atau game belum dibuka</span>" : "";
+  const n = d.total ? ` ${Number(d.done) || 0}/${Number(d.total) || 0}` : "";
+  const apk = d.apk ? ` · APK ${escapeHtml(d.apk)}` : "";
+  const when = d.reported_at ? `<br><span class="mini">${escapeHtml(formatDate(d.reported_at))}</span>` : "";
+  const code = d.code ? `<br><span class="mini">${escapeHtml(d.code)}</span>` : "";
+  if (d.status === "delivered") return `<br><b>✓ Masuk Pesan game</b>${n}${apk}${code}${when}`;
+  if (d.status === "item_rejected") return `<br><b>✗ Item ditolak game</b>${n}${apk}${code}${when}`;
+  return `<br><b>… Tertunda</b>${n}${apk}${code}${when}`;
+}
+async function loadPlayerMail(quiet) {
+  const rows = admin$("playerMailRows");
+  if (!rows) return;
+  if (quiet !== true) rows.innerHTML = `<tr><td colspan="5">Memuat Surat...</td></tr>`;   // v1.4.1: muat ulang senyap saat status berubah
+  try {
+    const mails = await gameAdminRequest("list_player_mail");
+    rows.innerHTML = mails.length ? mails.map(m => {
+      const r = m.reward_config || {};
+      if (r.clear_gear) return `<tr><td>${escapeHtml(m.player_uuid && playersCache.find(x => x.player_uuid === m.player_uuid) ? (playersCache.find(x => x.player_uuid === m.player_uuid).nickname || "Pemain") + " (ID " + playersCache.find(x => x.player_uuid === m.player_uuid).player_id + ")" : m.recipient_email)}</td><td>${escapeHtml(m.subject)}</td><td>Hapus semua perlengkapan di tas</td><td>${escapeHtml(formatDate(m.created_at))}</td><td>${m.claimed_at ? "Sudah dijalankan<br>"+escapeHtml(formatDate(m.claimed_at)) : "Menunggu pemain online"}</td></tr>`;
+      let reward = `Mata Event ${r.event_eyes||0} • Kristal ${r.crystals||0} • Koin ${r.coins||0} • Goblin ${r.goblin_coins||0} • Daging ${r.meat||0}`;
+      if (Array.isArray(r.gear) && r.gear.length) reward += " • Item: " + r.gear.map(g => `${gearName(g.index)} (${qualityLabel(g.quality, g.index)}) x${g.count}`).join(", ");
+      const pl = playersCache.find(x => x.player_uuid === m.player_uuid);
+      const who = pl ? `${pl.nickname || pl.google_name || "Pemain"} (ID ${pl.player_id ?? "-"})` : m.recipient_email;
+      return `<tr><td>${escapeHtml(who)}</td><td>${escapeHtml(m.subject)}</td><td>${escapeHtml(reward)}</td><td>${escapeHtml(formatDate(m.created_at))}</td><td>${m.claimed_at ? "Sudah masuk<br>"+escapeHtml(formatDate(m.claimed_at)) : (Object.entries(r).some(([k, v]) => k === "gear" ? Array.isArray(v) && v.length : Number(v) > 0) ? "Menunggu pemain online" : "Tanpa hadiah")}${mailDeliveryHtml(m)}</td></tr>`;
+    }).join("") : `<tr><td colspan="5">Belum ada Surat terkirim.</td></tr>`;
+  } catch (e) { rows.innerHTML = `<tr><td colspan="5">${escapeHtml(e.message)}</td></tr>`; }
+}
+admin$("btnPlayerMailRefresh").onclick = loadPlayerMail;
+admin$("btnClearGear").onclick = async () => {
+  const st = admin$("clearGearStatus"), btn = admin$("btnClearGear");
+  const manualId = admin$("mailPlayerId").value.trim();
+  if (!mailPickedUuid && !/^\d{1,18}$/.test(manualId)) { st.textContent = "Pilih pemain dari daftar atau isi ID pemain dulu."; return; }
+  const reason = admin$("clearGearReason").value.trim();
+  if (reason.length < 4) { st.textContent = "Alasan wajib diisi (minimal 4 karakter)."; return; }
+  const p = playersCache.find(x => x.player_uuid === mailPickedUuid);
+  const label = p ? `${p.nickname || p.google_name || "Pemain"} (ID ${p.player_id})` : `ID ${manualId}`;
+  if (!confirm(`Hapus SEMUA perlengkapan di tas ${label}?\nYang sedang dipakai hero tidak dihapus. Tindakan ini permanen.`)) return;
+  btn.disabled = true; st.textContent = "Mengirim perintah...";
+  try {
+    const data = await gameAdminRequest("clear_player_gear", { ...(mailPickedUuid ? { player_uuid: mailPickedUuid } : { player_id: manualId }), reason });
+    st.textContent = `Perintah untuk ${data.player.nickname || data.player.player_id} terkirim. Dijalankan otomatis saat game pemain online (biasanya dalam beberapa detik).`;
+    admin$("clearGearReason").value = "";
+    await loadPlayerMail(); refreshActivityQuietly();
+  } catch (e) { st.textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+admin$("btnSendPlayerMail").onclick = async () => {
+  const btn = admin$("btnSendPlayerMail"), status = admin$("playerMailStatus");
+  const manualId = admin$("mailPlayerId").value.trim();
+  if (!mailPickedUuid && !/^\d{1,18}$/.test(manualId)) { status.textContent = "Pilih pemain dari daftar atau isi ID pemain dulu."; return; }
+  btn.disabled = true; status.textContent = "Mengirim Surat ke Kotak Surat pemain...";
+  try {
+    const reward = {
+      coins: Number(admin$("mailCoins").value || 0),
+      event_eyes: Number(admin$("mailEyes").value || 0),
+      crystals: Number(admin$("mailDM").value || 0),
+      goblin_coins: Number(admin$("mailGoblin").value || 0),
+      meat: Number(admin$("mailMeat").value || 0)
+    };
+    if (mailGear.length) reward.gear = mailGear.map(g => ({ index: g.index, quality: g.quality, count: g.count }));
+    const mailGearSent = mailGear.length > 0;
+    const data = await gameAdminRequest("send_player_mail", {
+      ...(mailPickedUuid ? { player_uuid: mailPickedUuid } : { player_id: manualId }),
+      subject: admin$("mailSubject").value.trim(),
+      message: admin$("mailMessage").value.trim(), reward_config: reward,
+      expires_at: localDateTimeToIso("mailExpiresAt"), reason: admin$("mailReason").value.trim()
+    });
+    status.textContent = data.has_reward
+      ? (mailGearSent
+          ? `Surat untuk ${data.player.nickname || data.player.player_id} terkirim. Saldo masuk otomatis; ITEM masuk panel Pesan game dalam beberapa detik (pemain buka Pesan lalu tekan Klaim; bila panel Pesan sedang terbuka, tutup lalu buka lagi). Kolom Status di Riwayat Surat berubah sendiri menjadi "✓ Masuk Pesan game" begitu game pemain melapor.`
+          : `Hadiah untuk ${data.player.nickname || data.player.player_id} terkirim. Masuk otomatis ke saldo game saat game pemain online (biasanya dalam beberapa detik).`)
+      : `Surat untuk ${data.player.nickname || data.player.player_id} tercatat (tanpa hadiah).`;
+    admin$("mailMessage").value = ""; admin$("mailReason").value = "";
+    mailGear = []; renderGearList();
+    await Promise.all([loadPlayerMail(), loadGooglePlayers()]);
+    refreshActivityQuietly();
+  } catch (e) { status.textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+
+
+
+// ---------------- v1.3.2: pemilih pemain Surat (tanpa email) + tombol cepat Item Universal ----------------
+let mailPickedUuid = "";
+function mailPlayerLabel(p) { return `ID ${p.player_id ?? "-"} — ${p.nickname || p.google_name || "Belum dibuat"}${isOnline(p) ? " • Online" : ""}`; }
+function updateMailPicked() {
+  const el = admin$("mailPlayerPicked"); if (!el) return;
+  const p = playersCache.find(x => x.player_uuid === mailPickedUuid);
+  const manual = admin$("mailPlayerId").value.trim();
+  el.textContent = p ? `Dipilih: ${mailPlayerLabel(p)}` : (/^\d{1,18}$/.test(manual) ? `Tujuan: ID pemain ${manual} (dicari server saat dikirim)` : "Belum ada pemain dipilih.");
+}
+function renderMailPlayers() {
+  const sel = admin$("mailPlayerSelect"); if (!sel) return;
+  const q = admin$("mailPlayerSearch").value.trim().toLowerCase();
+  const idNum = p => { const n = Number(p.player_id); return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER; };
+  const list = playersCache.filter(p => !q || [p.nickname, p.google_name, p.player_id].some(v => String(v ?? "").toLowerCase().includes(q))).sort((a, b) => idNum(a) - idNum(b));
+  sel.innerHTML = list.length ? list.map(p => `<option value="${escapeHtml(p.player_uuid)}"${p.player_uuid === mailPickedUuid ? " selected" : ""}>${escapeHtml(mailPlayerLabel(p))}</option>`).join("") : `<option value="">${playersCache.length ? "Tidak ada pemain cocok" : "Memuat pemain..."}</option>`;
+  updateMailPicked();
+}
+function setMailPlayer(uuid) {
+  mailPickedUuid = uuid || ""; admin$("mailPlayerSearch").value = "";
+  const p = playersCache.find(x => x.player_uuid === mailPickedUuid);
+  admin$("mailPlayerId").value = p && p.player_id != null ? String(p.player_id) : "";
+  renderMailPlayers();
+}
+admin$("mailPlayerSearch").addEventListener("input", renderMailPlayers);
+admin$("mailPlayerSelect").addEventListener("change", () => {
+  mailPickedUuid = admin$("mailPlayerSelect").value || "";
+  const p = playersCache.find(x => x.player_uuid === mailPickedUuid);
+  admin$("mailPlayerId").value = p && p.player_id != null ? String(p.player_id) : "";
+  updateMailPicked();
+});
+admin$("mailPlayerId").addEventListener("input", () => {
+  const v = admin$("mailPlayerId").value.trim();
+  const p = playersCache.find(x => String(x.player_id) === v);
+  mailPickedUuid = p ? p.player_uuid : "";
+  if (p) admin$("mailPlayerSelect").value = p.player_uuid;
+  updateMailPicked();
+});
+renderMailPlayers();
+
+// ---------------- v1.1.2: katalog & pemilih item peralatan ----------------
+// Sumber: gear.xml game (didekompres) + nama Indonesia dari id.xml. q = kualitas tetap (4 kuning, 5 merah) untuk
+// Jubah/Kalung/Cincin (level syarat 56–76 → kuning, 77+ → merah); q=0 berarti kualitas dipilih admin.
+// CATATAN: pemetaan 4=kuning, 5=merah adalah asumsi dari pola data; cek di game setelah item pertama masuk.
+// v1.2.6 BUG: katalog hasil parse gear.xml melompat #678 -> #682, jadi Jubah/Kalung/Cincin Universal (#679-#681) tidak
+// pernah muncul di pemilih dan mustahil dikirim lewat Surat. Sekarang ditambahkan manual (q:0 = kualitas dipilih admin).
+const GEAR_CATALOG = [{"i":1,"s":"Senjata Pedang & Perisai","n":"Pedang lebar berkarat","l":1,"q":0},{"i":2,"s":"Senjata Pedang & Perisai","n":"Pedang lebar beralur","l":2,"q":0},{"i":3,"s":"Senjata Pedang & Perisai","n":"Pedang falchion","l":5,"q":0},{"i":4,"s":"Senjata Pedang & Perisai","n":"Pedang falchion berkualitas baja","l":8,"q":0},{"i":5,"s":"Senjata Pedang & Perisai","n":"Pedang dan perisai tempa Avalon","l":15,"q":0},{"i":6,"s":"Senjata Pedang & Perisai","n":"Pedang dan perisai tempa Camelot","l":18,"q":0},{"i":7,"s":"Senjata Pedang & Perisai","n":"Persenjataan Ksatria Hijau","l":21,"q":0},{"i":8,"s":"Senjata Pedang & Perisai","n":"Pedang dan perisai Esclados","l":24,"q":0},{"i":9,"s":"Senjata Pedang & Perisai","n":"Pedang dan perisai Esclabor","l":27,"q":0},{"i":10,"s":"Senjata Pedang & Perisai","n":"Senjata Sir Erec","l":30,"q":0},{"i":11,"s":"Senjata Pedang & Perisai","n":"Senjata Sir Dinadan","l":33,"q":0},{"i":12,"s":"Senjata Pedang & Perisai","n":"Senjata terkutuk Sir Balan","l":36,"q":0},{"i":13,"s":"Senjata Pedang & Perisai","n":"Senjata Sir Gawaine","l":39,"q":0},{"i":14,"s":"Senjata Pedang & Perisai","n":"Senjata Sir Ector","l":42,"q":0},{"i":15,"s":"Senjata Pedang & Perisai","n":"Senjata Sir Lamorak","l":45,"q":0},{"i":16,"s":"Senjata Pedang & Perisai","n":"Persenjataan Ksatria Emas","l":48,"q":0},{"i":17,"s":"Senjata Pedang & Perisai","n":"Senjata Sir Yvain","l":51,"q":0},{"i":18,"s":"Senjata Pedang & Perisai","n":"Senjata Sir Tristan","l":54,"q":0},{"i":19,"s":"Senjata Pedang & Perisai","n":"Senjata Sir Kay","l":57,"q":0},{"i":20,"s":"Senjata Pedang & Perisai","n":"Persenjataan Ksatria Merah","l":60,"q":0},{"i":21,"s":"Senjata Pedang & Perisai","n":"Persenjataan Ksatria Hitam","l":63,"q":0},{"i":22,"s":"Senjata Pedang & Perisai","n":"Persenjataan Mordred","l":66,"q":0},{"i":23,"s":"Senjata Pedang & Perisai","n":"Pridwen dan Excalibur","l":70,"q":0},{"i":24,"s":"Senjata Dua Tangan","n":"Kapak perang","l":15,"q":0},{"i":25,"s":"Senjata Dua Tangan","n":"Kapak perang brutal","l":18,"q":0},{"i":26,"s":"Senjata Dua Tangan","n":"Tombak","l":21,"q":0},{"i":27,"s":"Senjata Dua Tangan","n":"Pedang talwar","l":24,"q":0},{"i":28,"s":"Senjata Dua Tangan","n":"Halberd Algojo","l":27,"q":0},{"i":29,"s":"Senjata Dua Tangan","n":"Pedang harpe","l":30,"q":0},{"i":30,"s":"Senjata Dua Tangan","n":"Kapak bermata dua","l":33,"q":0},{"i":31,"s":"Senjata Dua Tangan","n":"Penghancur Batu","l":36,"q":0},{"i":32,"s":"Senjata Dua Tangan","n":"Pemecah Tengkorak","l":39,"q":0},{"i":33,"s":"Senjata Dua Tangan","n":"Golok perang berkarat","l":42,"q":0},{"i":34,"s":"Senjata Dua Tangan","n":"Golok perang berkualitas","l":45,"q":0},{"i":35,"s":"Senjata Dua Tangan","n":"Bilah Amukan","l":48,"q":0},{"i":36,"s":"Senjata Dua Tangan","n":"Pemecah Tulang","l":51,"q":0},{"i":37,"s":"Senjata Dua Tangan","n":"Penuai Jiwa","l":54,"q":0},{"i":38,"s":"Senjata Dua Tangan","n":"Penyobek Daging","l":57,"q":0},{"i":39,"s":"Senjata Dua Tangan","n":"Kabut Merah","l":60,"q":0},{"i":40,"s":"Senjata Dua Tangan","n":"Golok iblis","l":63,"q":0},{"i":41,"s":"Senjata Dua Tangan","n":"Kapak agung Asguard","l":65,"q":0},{"i":42,"s":"Senjata Dua Tangan","n":"Ragnarok","l":70,"q":0},{"i":43,"s":"Senjata Pendeta","n":"Tongkat kayu alder","l":1,"q":0},{"i":44,"s":"Senjata Pendeta","n":"Tongkat kayu rambat","l":2,"q":0},{"i":45,"s":"Senjata Pendeta","n":"Tongkat sihir Akolit","l":5,"q":0},{"i":46,"s":"Senjata Pendeta","n":"Tongkat sihir Akolit Agung","l":8,"q":0},{"i":47,"s":"Senjata Pendeta","n":"Tongkat sihir kayu ek","l":15,"q":0},{"i":48,"s":"Senjata Pendeta","n":"Bibit Pohon Abadi","l":18,"q":0},{"i":49,"s":"Senjata Pendeta","n":"Tongkat sihir penghormatan","l":21,"q":0},{"i":50,"s":"Senjata Pendeta","n":"Tongkat sihir peralihan","l":24,"q":0},{"i":51,"s":"Senjata Pendeta","n":"Tongkat sihir sempurna zaman kuno","l":27,"q":0},{"i":52,"s":"Senjata Pendeta","n":"Tongkat Sihir Misterius yang Terdistorsi","l":30,"q":0},{"i":53,"s":"Senjata Pendeta","n":"Permata Darah Martir","l":33,"q":0},{"i":54,"s":"Senjata Pendeta","n":"Bola sihir perkembangbiakan","l":36,"q":0},{"i":55,"s":"Senjata Pendeta","n":"Tongkat Sihir Deva","l":39,"q":0},{"i":56,"s":"Senjata Pendeta","n":"Tombak Penghakiman Ilahi","l":42,"q":0},{"i":57,"s":"Senjata Pendeta","n":"Tongkat Kerajaan yang Dipuja","l":45,"q":0},{"i":58,"s":"Senjata Pendeta","n":"Pemulih Keseimbangan Bumi","l":48,"q":0},{"i":59,"s":"Senjata Pendeta","n":"Tongkat sihir surgawi pancaran","l":51,"q":0},{"i":60,"s":"Senjata Pendeta","n":"Tongkat sihir Malaikat Agung Michael","l":54,"q":0},{"i":61,"s":"Senjata Pendeta","n":"Pembawa terakhir bulan","l":57,"q":0},{"i":62,"s":"Senjata Pendeta","n":"Batu Cahaya Spiritual","l":60,"q":0},{"i":63,"s":"Senjata Pendeta","n":"Tongkat kerajaan Uther Pendragon","l":63,"q":0},{"i":64,"s":"Senjata Pendeta","n":"Pelindung Orang Benar","l":66,"q":0},{"i":65,"s":"Senjata Pendeta","n":"Utusan Tuhan","l":70,"q":0},{"i":66,"s":"Senjata Pendeta","n":"Senjata galah suci","l":15,"q":0},{"i":67,"s":"Senjata Pendeta","n":"Tongkat Sihir Illuminati","l":18,"q":0},{"i":68,"s":"Senjata Pendeta","n":"Tongkat uskup peradilan","l":21,"q":0},{"i":69,"s":"Senjata Pendeta","n":"Spiritstaff kemurnian","l":24,"q":0},{"i":70,"s":"Senjata Pendeta","n":"Penghukum","l":27,"q":0},{"i":71,"s":"Senjata Pendeta","n":"Senjata galah Themis","l":30,"q":0},{"i":72,"s":"Senjata Pendeta","n":"Tongkat Horus","l":33,"q":0},{"i":73,"s":"Senjata Pendeta","n":"Arbiter","l":36,"q":0},{"i":74,"s":"Senjata Pendeta","n":"Illuminas","l":39,"q":0},{"i":75,"s":"Senjata Pendeta","n":"Tongkat Penebusan","l":42,"q":0},{"i":76,"s":"Senjata Pendeta","n":"Jimat Bunda Perawan","l":45,"q":0},{"i":77,"s":"Senjata Pendeta","n":"Tongkat uskup suci cahaya","l":48,"q":0},{"i":78,"s":"Senjata Pendeta","n":"Exorsiser","l":51,"q":0},{"i":79,"s":"Senjata Pendeta","n":"Bola sihir pengampunan","l":54,"q":0},{"i":80,"s":"Senjata Pendeta","n":"Virga kebebasan","l":57,"q":0},{"i":81,"s":"Senjata Pendeta","n":"Penyalib","l":60,"q":0},{"i":82,"s":"Senjata Pendeta","n":"Smokey","l":63,"q":0},{"i":83,"s":"Senjata Pendeta","n":"Tongkat sihir agung Gabriel","l":66,"q":0},{"i":84,"s":"Senjata Pendeta","n":"Tongkat sihir agung ilahi intervention","l":70,"q":0},{"i":85,"s":"Senjata Belati","n":"Belati berkarat besi","l":1,"q":0},{"i":86,"s":"Senjata Belati","n":"Belati berkualitas besi","l":2,"q":0},{"i":87,"s":"Senjata Belati","n":"Belati baja","l":5,"q":0},{"i":88,"s":"Senjata Belati","n":"Bilah tajam baja","l":8,"q":0},{"i":89,"s":"Senjata Belati","n":"Bilah Cepat Titanium","l":15,"q":0},{"i":90,"s":"Senjata Belati","n":"Pemberi Belas Kasih","l":18,"q":0},{"i":91,"s":"Senjata Belati","n":"Belati Yeti tulang","l":21,"q":0},{"i":92,"s":"Senjata Belati","n":"Bilah ancients","l":24,"q":0},{"i":93,"s":"Senjata Belati","n":"Belati Pengawal Kerajaan","l":27,"q":0},{"i":94,"s":"Senjata Belati","n":"Serpentine pisau","l":30,"q":0},{"i":95,"s":"Senjata Belati","n":"Liberator Formenos","l":33,"q":0},{"i":96,"s":"Senjata Belati","n":"Belati Sir Galahad","l":36,"q":0},{"i":97,"s":"Senjata Belati","n":"Belati Saxon","l":39,"q":0},{"i":98,"s":"Senjata Belati","n":"Belati Mithril Berlapis","l":42,"q":0},{"i":99,"s":"Senjata Belati","n":"Bilah Elf Terpesona","l":45,"q":0},{"i":100,"s":"Senjata Belati","n":"Bilah Roh","l":48,"q":0},{"i":101,"s":"Senjata Belati","n":"Bilah Misteri Jiwa","l":52,"q":0},{"i":102,"s":"Senjata Belati","n":"Bilah beracun keenness","l":54,"q":0},{"i":103,"s":"Senjata Belati","n":"Belati Viking","l":57,"q":0},{"i":104,"s":"Senjata Belati","n":"Belati Pengawal Kerajaan Kuno","l":60,"q":0},{"i":105,"s":"Senjata Belati","n":"Belati agony","l":63,"q":0},{"i":106,"s":"Senjata Belati","n":"Gigitan Es","l":66,"q":0},{"i":107,"s":"Senjata Belati","n":"Carnwennan","l":70,"q":0},{"i":108,"s":"Senjata Belati","n":"Bilah Elliptical","l":15,"q":0},{"i":109,"s":"Senjata Belati","n":"Belati Traitor","l":18,"q":0},{"i":110,"s":"Senjata Belati","n":"Poignard alacrity","l":21,"q":0},{"i":111,"s":"Senjata Belati","n":"Belati Buatan Ahli","l":24,"q":0},{"i":112,"s":"Senjata Belati","n":"Belati zaman kuno","l":27,"q":0},{"i":113,"s":"Senjata Belati","n":"Belati Baja Tempa Camelot","l":30,"q":0},{"i":114,"s":"Senjata Belati","n":"Belati Tyler muda","l":33,"q":0},{"i":115,"s":"Senjata Belati","n":"Kehancuran Senyap","l":36,"q":0},{"i":116,"s":"Senjata Belati","n":"Belati Lengkung Elf","l":39,"q":0},{"i":117,"s":"Senjata Belati","n":"Pembalasan Oberon","l":42,"q":0},{"i":118,"s":"Senjata Belati","n":"Kebanggaan Ahli Pedang","l":45,"q":0},{"i":119,"s":"Senjata Belati","n":"Bilah Spiritsteel","l":48,"q":0},{"i":120,"s":"Senjata Belati","n":"Angin Baja","l":51,"q":0},{"i":121,"s":"Senjata Belati","n":"Belati kerasukan","l":54,"q":0},{"i":122,"s":"Senjata Belati","n":"Bilah Thirsting","l":57,"q":0},{"i":123,"s":"Senjata Belati","n":"Belati Vortimer","l":60,"q":0},{"i":124,"s":"Senjata Belati","n":"Bilah Pemburu Iblis Kuno","l":63,"q":0},{"i":125,"s":"Senjata Belati","n":"Haus Darah","l":66,"q":0},{"i":126,"s":"Senjata Belati","n":"Cakar Ascalon","l":70,"q":0},{"i":127,"s":"Senjata Penyihir","n":"Tongkat Sihir Kayu Terpilin","l":1,"q":0},{"i":128,"s":"Senjata Penyihir","n":"Tongkat sihir terpesona kayu","l":2,"q":0},{"i":129,"s":"Senjata Penyihir","n":"Kayu ek lilitan","l":5,"q":0},{"i":130,"s":"Senjata Penyihir","n":"Dryad kayu ek lilitan","l":8,"q":0},{"i":131,"s":"Senjata Penyihir","n":"Tongkat sihir Morgan Le Fay","l":15,"q":0},{"i":132,"s":"Senjata Penyihir","n":"Halberd badai","l":18,"q":0},{"i":133,"s":"Senjata Penyihir","n":"Tongkat sihir agung keberanian","l":21,"q":0},{"i":134,"s":"Senjata Penyihir","n":"Battlestaff pemanggilan","l":24,"q":0},{"i":135,"s":"Senjata Penyihir","n":"Tongkat sihir batu rune","l":27,"q":0},{"i":136,"s":"Senjata Penyihir","n":"Tongkat sihir hilang kitab","l":30,"q":0},{"i":137,"s":"Senjata Penyihir","n":"Tongkat sihir Permata Badai","l":33,"q":0},{"i":138,"s":"Senjata Penyihir","n":"Tangan holi treeman","l":36,"q":0},{"i":139,"s":"Senjata Penyihir","n":"Bident petir","l":39,"q":0},{"i":140,"s":"Senjata Penyihir","n":"Tongkat sihir gaib pemanggilan","l":42,"q":0},{"i":141,"s":"Senjata Penyihir","n":"Triton","l":45,"q":0},{"i":142,"s":"Senjata Penyihir","n":"Tongkat Hellawes","l":48,"q":0},{"i":143,"s":"Senjata Penyihir","n":"Tongkat sihir agung ramalan","l":51,"q":0},{"i":144,"s":"Senjata Penyihir","n":"Benteng pengetahuan","l":54,"q":0},{"i":145,"s":"Senjata Penyihir","n":"Halbard api","l":57,"q":0},{"i":146,"s":"Senjata Penyihir","n":"Way Tao","l":60,"q":0},{"i":147,"s":"Senjata Penyihir","n":"Tongkat matahari pembakaran","l":63,"q":0},{"i":148,"s":"Senjata Penyihir","n":"Tongkat sihir Taurus","l":66,"q":0},{"i":149,"s":"Senjata Penyihir","n":"Panji St. George","l":70,"q":0},{"i":150,"s":"Senjata Penyihir","n":"Tongkat Ular","l":15,"q":0},{"i":151,"s":"Senjata Penyihir","n":"Senjata galah dendam","l":18,"q":0},{"i":152,"s":"Senjata Penyihir","n":"Pelindung malam","l":21,"q":0},{"i":153,"s":"Senjata Penyihir","n":"Totem batu","l":24,"q":0},{"i":154,"s":"Senjata Penyihir","n":"Panji Marduk","l":27,"q":0},{"i":155,"s":"Senjata Penyihir","n":"Tongkat pelarutan","l":30,"q":0},{"i":156,"s":"Senjata Penyihir","n":"Mata kekacauan","l":33,"q":0},{"i":157,"s":"Senjata Penyihir","n":"Tongkat sihir Amun Ra","l":36,"q":0},{"i":158,"s":"Senjata Penyihir","n":"Tongkat Gagak","l":39,"q":0},{"i":159,"s":"Senjata Penyihir","n":"Jantung Titan Batu","l":42,"q":0},{"i":160,"s":"Senjata Penyihir","n":"Tongkat permusuhan","l":45,"q":0},{"i":161,"s":"Senjata Penyihir","n":"Tongkat sihir khayalan","l":48,"q":0},{"i":162,"s":"Senjata Penyihir","n":"Pembawa senja","l":51,"q":0},{"i":163,"s":"Senjata Penyihir","n":"Tongkat sihir niat jahat","l":54,"q":0},{"i":164,"s":"Senjata Penyihir","n":"Bola sihir mistik safir","l":57,"q":0},{"i":165,"s":"Senjata Penyihir","n":"Tongkat sihir gigi naga","l":60,"q":0},{"i":166,"s":"Senjata Penyihir","n":"Pertanda sampar","l":63,"q":0},{"i":167,"s":"Senjata Penyihir","n":"Duri sabit matahari","l":66,"q":0},{"i":168,"s":"Senjata Penyihir","n":"Tongkat sihir tiada akhir kegelapan","l":70,"q":0},{"i":169,"s":"Senjata Busur","n":"Busur panjang","l":1,"q":0},{"i":170,"s":"Senjata Busur","n":"Busur Panjang Kayu Yew","l":2,"q":0},{"i":171,"s":"Senjata Busur","n":"Busur busur lengkung","l":5,"q":0},{"i":172,"s":"Senjata Busur","n":"Busur Lengkung Komposit","l":8,"q":0},{"i":173,"s":"Senjata Busur","n":"Busur Lengkung Majemuk","l":15,"q":0},{"i":174,"s":"Senjata Busur","n":"Busur Stark heartwood","l":18,"q":0},{"i":175,"s":"Senjata Busur","n":"Busur gigi naga","l":21,"q":0},{"i":176,"s":"Senjata Busur","n":"Busur Akurasi","l":24,"q":0},{"i":177,"s":"Senjata Busur","n":"Busur Kepala Suku Makya","l":27,"q":0},{"i":178,"s":"Senjata Busur","n":"Busur Aconite Iblis","l":30,"q":0},{"i":179,"s":"Senjata Busur","n":"Busur Berzirah dari Kayu Ash Berurat","l":33,"q":0},{"i":180,"s":"Senjata Busur","n":"Busur Pembasmi Naga","l":36,"q":0},{"i":181,"s":"Senjata Busur","n":"Busur Tajam Buatan Ahli","l":39,"q":0},{"i":182,"s":"Senjata Busur","n":"Busur Majemuk Pembalasan","l":42,"q":0},{"i":183,"s":"Senjata Busur","n":"Busur Berbilah Teucer","l":45,"q":0},{"i":184,"s":"Senjata Busur","n":"Busur legendaris keberanian","l":48,"q":0},{"i":185,"s":"Senjata Busur","n":"Hujan Baja","l":51,"q":0},{"i":186,"s":"Senjata Busur","n":"Busur Panjang Hero","l":54,"q":0},{"i":187,"s":"Senjata Busur","n":"Busur Agung Kehancuran","l":57,"q":0},{"i":188,"s":"Senjata Busur","n":"Murka Apollo","l":60,"q":0},{"i":189,"s":"Senjata Busur","n":"Busur Penguasa Tinggi Elf Gelap","l":63,"q":0},{"i":190,"s":"Senjata Busur","n":"Pelontar Maut","l":66,"q":0},{"i":191,"s":"Senjata Busur","n":"Tulang Satan","l":70,"q":0},{"i":192,"s":"Senjata Senapan","n":"Senapan gentel kuno","l":15,"q":0},{"i":193,"s":"Senjata Senapan","n":"Senapan gentel sumbu batu","l":18,"q":0},{"i":194,"s":"Senjata Senapan","n":"Senapan Coach","l":21,"q":0},{"i":195,"s":"Senjata Senapan","n":"Senapan musket peluru","l":24,"q":0},{"i":196,"s":"Senjata Senapan","n":"Enfield","l":27,"q":0},{"i":197,"s":"Senjata Senapan","n":"Senapan Nock","l":30,"q":0},{"i":198,"s":"Senjata Senapan","n":"Senapan kecil","l":33,"q":0},{"i":199,"s":"Senjata Senapan","n":"Senapan kecil peluru","l":36,"q":0},{"i":200,"s":"Senjata Senapan","n":"Blaster Multitembak","l":39,"q":0},{"i":201,"s":"Senjata Senapan","n":"Senapan laras panjang Sharps","l":42,"q":0},{"i":202,"s":"Senjata Senapan","n":"Charleville","l":45,"q":0},{"i":203,"s":"Senjata Senapan","n":"Berbidik Winchester","l":48,"q":0},{"i":204,"s":"Senjata Senapan","n":"Pembakar Timah","l":51,"q":0},{"i":205,"s":"Senjata Senapan","n":"Cokelat bess","l":54,"q":0},{"i":206,"s":"Senjata Senapan","n":"Pembakar Langit","l":57,"q":0},{"i":207,"s":"Senjata Senapan","n":"Penjarah","l":60,"q":0},{"i":208,"s":"Senjata Senapan","n":"Senapan Gentel Agung","l":63,"q":0},{"i":209,"s":"Senjata Senapan","n":"Blaster Guntur","l":66,"q":0},{"i":210,"s":"Senjata Senapan","n":"Blaster Kolosal","l":70,"q":0},{"i":211,"s":"Helm Plat","n":"Kopiah baja besi bertanduk","l":5,"q":0},{"i":212,"s":"Helm Plat","n":"Kopiah baja besi berjambul","l":10,"q":0},{"i":213,"s":"Helm Plat","n":"Kopiah baja diperkuat baja","l":15,"q":0},{"i":214,"s":"Helm Plat","n":"Helm barbuta baja bertanduk","l":20,"q":0},{"i":215,"s":"Helm Plat","n":"Helm barbuta bersepuh emas bertanduk","l":25,"q":0},{"i":216,"s":"Helm Plat","n":"Helm Kesatria Baja","l":30,"q":0},{"i":217,"s":"Helm Plat","n":"Helm Kesatria Baja yang Diperkeras","l":35,"q":0},{"i":218,"s":"Helm Plat","n":"Helm Agung Sir Lucan","l":40,"q":0},{"i":219,"s":"Helm Plat","n":"Baja helm sallet dengan pelindung wajah","l":45,"q":0},{"i":220,"s":"Helm Plat","n":"Helm Sallet Baja Diperkeras dengan Pelindung Wajah","l":50,"q":0},{"i":221,"s":"Helm Plat","n":"Helm barbuta Viking","l":55,"q":0},{"i":222,"s":"Helm Plat","n":"Helm Barbuta Kapten Viking","l":60,"q":0},{"i":223,"s":"Helm Plat","n":"Helm bersayap juara","l":65,"q":0},{"i":224,"s":"Helm Plat","n":"Helm bersayap Uncle Dap","l":70,"q":0},{"i":225,"s":"Helm Kulit","n":"Ikat kepala kain","l":5,"q":0},{"i":226,"s":"Helm Kulit","n":"Ikat kepala kulit","l":10,"q":0},{"i":227,"s":"Helm Kulit","n":"Tudung gunung serigala","l":15,"q":0},{"i":228,"s":"Helm Kulit","n":"Tudung hutan serigala","l":20,"q":0},{"i":229,"s":"Helm Kulit","n":"Topi Stetson dari Suede","l":25,"q":0},{"i":230,"s":"Helm Kulit","n":"Topi Stetson yang Disamak Krom","l":30,"q":0},{"i":231,"s":"Helm Kulit","n":"Topeng setengah wajah dari kulit","l":35,"q":0},{"i":232,"s":"Helm Kulit","n":"Topeng setengah wajah dari kulit Tough","l":40,"q":0},{"i":233,"s":"Helm Kulit","n":"Diperkuat kulit setengah face fask","l":45,"q":0},{"i":234,"s":"Helm Kulit","n":"Topeng setengah wajah Inpenetrable","l":50,"q":0},{"i":235,"s":"Helm Kulit","n":"Topi topi tricorne Soldiers","l":55,"q":0},{"i":236,"s":"Helm Kulit","n":"Topi mewah topi tricorne","l":60,"q":0},{"i":237,"s":"Helm Kulit","n":"Topeng bersepuh emas intimidasi","l":65,"q":0},{"i":238,"s":"Helm Kulit","n":"Topeng ketakutan","l":70,"q":0},{"i":239,"s":"Helm Kain","n":"Tudung kain","l":5,"q":0},{"i":240,"s":"Helm Kain","n":"Tudung kulit","l":10,"q":0},{"i":241,"s":"Helm Kain","n":"Topi tambal sulam Frigia","l":15,"q":0},{"i":242,"s":"Helm Kain","n":"Topi Frigia Kulit Orc","l":20,"q":0},{"i":243,"s":"Helm Kain","n":"Topi Runcing Satin","l":25,"q":0},{"i":244,"s":"Helm Kain","n":"Topi Runcing Penyihir","l":30,"q":0},{"i":245,"s":"Helm Kain","n":"Mahkota kecil rubi","l":35,"q":0},{"i":246,"s":"Helm Kain","n":"Mahkota kecil ketiga mata","l":40,"q":0},{"i":247,"s":"Helm Kain","n":"Mitra pemujaan","l":45,"q":0},{"i":248,"s":"Helm Kain","n":"Mitra kemurnian","l":50,"q":0},{"i":249,"s":"Helm Kain","n":"Tudung misterius bersulam","l":55,"q":0},{"i":250,"s":"Helm Kain","n":"Tudung terpesona bersulam","l":60,"q":0},{"i":251,"s":"Helm Kain","n":"Hiasan Kepala Elemental Air","l":65,"q":0},{"i":252,"s":"Helm Kain","n":"Hiasan Kepala Elemental Bumi","l":70,"q":0},{"i":253,"s":"Zirah Plat","n":"Pelindung dada besi","l":1,"q":0},{"i":254,"s":"Zirah Plat","n":"Pelindung dada baja","l":3,"q":0},{"i":255,"s":"Zirah Plat","n":"Pelindung dada dengan pelindung bahu","l":7,"q":0},{"i":256,"s":"Zirah Plat","n":"Pelindung dada perunggu dengan pelindung bahu","l":11,"q":0},{"i":257,"s":"Zirah Plat","n":"Pelindung dada tembaga baja","l":14,"q":0},{"i":258,"s":"Zirah Plat","n":"Pelat dada besi dengan pelindung leher","l":18,"q":0},{"i":259,"s":"Zirah Plat","n":"Pelindung Dada Pengawal Kerajaan","l":25,"q":0},{"i":260,"s":"Zirah Plat","n":"Pelat dada baja dengan pelindung leher","l":28,"q":0},{"i":261,"s":"Zirah Plat","n":"Pelindung Dada Juara Gladiator","l":32,"q":0},{"i":262,"s":"Zirah Plat","n":"Pelindung dada kuno Yunani","l":35,"q":0},{"i":263,"s":"Zirah Plat","n":"Pelindung dada bersepuh emas dengan zirah dada","l":39,"q":0},{"i":264,"s":"Zirah Plat","n":"Pelindung Dada Juara Titanium","l":42,"q":0},{"i":265,"s":"Zirah Plat","n":"Zirah pelat ringan","l":46,"q":0},{"i":266,"s":"Zirah Plat","n":"Pelindung dada Theseus'","l":49,"q":0},{"i":267,"s":"Zirah Plat","n":"Pelindung Dada Titanium dengan Zirah Dada","l":53,"q":0},{"i":268,"s":"Zirah Plat","n":"Pelindung Dada Kesatria Elf Gelap","l":56,"q":0},{"i":269,"s":"Zirah Plat","n":"Zirah pelat baja","l":60,"q":0},{"i":270,"s":"Zirah Plat","n":"Zirah pelat Spartacus","l":63,"q":0},{"i":271,"s":"Zirah Plat","n":"Pelindung Dada Jenderal Elf Gelap","l":67,"q":0},{"i":272,"s":"Zirah Plat","n":"Pelindung Dada Mithril Hero","l":70,"q":0},{"i":273,"s":"Zirah Kulit","n":"Pelindung dada usang kulit","l":1,"q":0},{"i":274,"s":"Zirah Kulit","n":"Pelindung dada berkualitas kulit","l":3,"q":0},{"i":275,"s":"Zirah Kulit","n":"Pelindung dada kulit dengan pelindung bahu","l":7,"q":0},{"i":276,"s":"Zirah Kulit","n":"Zirah Tubuh Prajurit","l":11,"q":0},{"i":277,"s":"Zirah Kulit","n":"Diperkeras tubuh zirah Officer","l":14,"q":0},{"i":278,"s":"Zirah Kulit","n":"Pelindung dada tangguh kulit","l":18,"q":0},{"i":279,"s":"Zirah Kulit","n":"Zirah Rantai Ranger Berjaring","l":25,"q":0},{"i":280,"s":"Zirah Kulit","n":"Jaket Kulit Kapten dengan Pelindung Bahu Baja Berkualitas","l":28,"q":0},{"i":281,"s":"Zirah Kulit","n":"Pelindung Dada Elf Gelap","l":32,"q":0},{"i":282,"s":"Zirah Kulit","n":"Pelindung dada bersepuh emas","l":35,"q":0},{"i":283,"s":"Zirah Kulit","n":"Zirah rantai tak lapuk berjaring","l":39,"q":0},{"i":284,"s":"Zirah Kulit","n":"Pelindung dada diperkeras kulit Deathmonger","l":42,"q":0},{"i":285,"s":"Zirah Kulit","n":"Pelindung dada bersepuh emas berkualitas","l":46,"q":0},{"i":286,"s":"Zirah Kulit","n":"Baja berlapis zirah brigandin","l":49,"q":0},{"i":287,"s":"Zirah Kulit","n":"Rompi Hero dengan Pelindung Bahu Tak Tergoyahkan","l":53,"q":0},{"i":288,"s":"Zirah Kulit","n":"Bersepuh emas zirah dada General","l":56,"q":0},{"i":289,"s":"Zirah Kulit","n":"Tak tergoyahkan zirah brigandin","l":60,"q":0},{"i":290,"s":"Zirah Kulit","n":"Terberkati bersepuh emas zirah dada","l":63,"q":0},{"i":291,"s":"Zirah Kulit","n":"Pelindung dada legendaris dengan tak tergoyahkan pelindung bahu","l":67,"q":0},{"i":292,"s":"Zirah Kulit","n":"Pelindung Dada Kulit Iblis dan Mithril","l":70,"q":0},{"i":293,"s":"Zirah Kain","n":"Rompi kain","l":1,"q":0},{"i":294,"s":"Zirah Kain","n":"Rompi Tailored","l":3,"q":0},{"i":295,"s":"Zirah Kain","n":"Gaun Merchant","l":7,"q":0},{"i":296,"s":"Zirah Kain","n":"Busana Prajurit Bayangan","l":11,"q":0},{"i":297,"s":"Zirah Kain","n":"Jubah Mistik","l":14,"q":0},{"i":298,"s":"Zirah Kain","n":"Jubah diperkeras kulit","l":18,"q":0},{"i":299,"s":"Zirah Kain","n":"Jubah zirah roh","l":25,"q":0},{"i":300,"s":"Zirah Kain","n":"Jubah mewah Ambar","l":28,"q":0},{"i":301,"s":"Zirah Kain","n":"Jubah Pengawal Kerajaan","l":32,"q":0},{"i":302,"s":"Zirah Kain","n":"Jubah Penyihir Gelap","l":35,"q":0},{"i":303,"s":"Zirah Kain","n":"Gaun Komisaris Agung","l":39,"q":0},{"i":304,"s":"Zirah Kain","n":"Mantel Yeti kulit","l":42,"q":0},{"i":305,"s":"Zirah Kain","n":"Gaun Penyihir Bayangan","l":46,"q":0},{"i":306,"s":"Zirah Kain","n":"Mantel Nandi beruang kulit","l":49,"q":0},{"i":307,"s":"Zirah Kain","n":"Tunik Misteri Jiwa bertudung","l":53,"q":0},{"i":308,"s":"Zirah Kain","n":"Busana Penyihir","l":56,"q":0},{"i":309,"s":"Zirah Kain","n":"Jubah gnostik Ucadia","l":60,"q":0},{"i":310,"s":"Zirah Kain","n":"Tunik bersepuh emas ketahanan","l":63,"q":0},{"i":311,"s":"Zirah Kain","n":"Jubah Pasupati","l":67,"q":0},{"i":312,"s":"Zirah Kain","n":"Jubah indah pancaran cahaya","l":70,"q":0},{"i":313,"s":"Sabuk Plat","n":"Sabuk besi rantai","l":5,"q":0},{"i":314,"s":"Sabuk Plat","n":"Ikat pinggang baja","l":10,"q":0},{"i":315,"s":"Sabuk Plat","n":"Sabuk iblis besi","l":15,"q":0},{"i":316,"s":"Sabuk Plat","n":"Ikat pinggang berkualitas tembaga","l":20,"q":0},{"i":317,"s":"Sabuk Plat","n":"Sabuk iblis baja","l":25,"q":0},{"i":318,"s":"Sabuk Plat","n":"Pelindung pinggang bersepuh emas baja","l":30,"q":0},{"i":319,"s":"Sabuk Plat","n":"Ikat pinggang berlapis besi","l":35,"q":0},{"i":320,"s":"Sabuk Plat","n":"Ikat pinggang berlapis tembaga berkualitas","l":40,"q":0},{"i":321,"s":"Sabuk Plat","n":"Sabuk Camelot tempa tembaga","l":45,"q":0},{"i":322,"s":"Sabuk Plat","n":"Sabuk kerasukan tembaga","l":50,"q":0},{"i":323,"s":"Sabuk Plat","n":"Pelindung pinggang diperkuat","l":55,"q":0},{"i":324,"s":"Sabuk Plat","n":"Pelindung pinggang diperkuat keagungan","l":60,"q":0},{"i":325,"s":"Sabuk Plat","n":"Ikat Pinggang Mithril","l":65,"q":0},{"i":326,"s":"Sabuk Plat","n":"Ikat pinggang kekuatan","l":70,"q":0},{"i":327,"s":"Sabuk Kulit","n":"Sabuk lama kulit","l":5,"q":0},{"i":328,"s":"Sabuk Kulit","n":"Sabuk berkualitas kulit","l":10,"q":0},{"i":329,"s":"Sabuk Kulit","n":"Sabuk diperkeras kulit","l":15,"q":0},{"i":330,"s":"Sabuk Kulit","n":"Sabuk Ranger","l":20,"q":0},{"i":331,"s":"Sabuk Kulit","n":"Sabuk Kulit Bersepuh Tembaga","l":25,"q":0},{"i":332,"s":"Sabuk Kulit","n":"Sabuk Kulit dengan Paku Keling Tembaga","l":30,"q":0},{"i":333,"s":"Sabuk Kulit","n":"Sabuk Kulit Orc Titanium Bersepuh Emas","l":35,"q":0},{"i":334,"s":"Sabuk Kulit","n":"Sabuk kerajaan bersepuh emas","l":40,"q":0},{"i":335,"s":"Sabuk Kulit","n":"Sabuk inner circle","l":45,"q":0},{"i":336,"s":"Sabuk Kulit","n":"Sabuk dengan tembaga pelindung lengan","l":50,"q":0},{"i":337,"s":"Sabuk Kulit","n":"Pelindung Lengan Titanium Pejalan Roh","l":55,"q":0},{"i":338,"s":"Sabuk Kulit","n":"Sabuk Elf Bersepuh Emas","l":60,"q":0},{"i":339,"s":"Sabuk Kulit","n":"Sabuk Elf Tinggi Bersepuh Emas","l":65,"q":0},{"i":340,"s":"Sabuk Kulit","n":"Sabuk Kulit Iblis Titanium Bersepuh Emas","l":70,"q":0},{"i":341,"s":"Sabuk Kain","n":"Balutan kain","l":5,"q":0},{"i":342,"s":"Sabuk Kain","n":"Balutan Tailored","l":10,"q":0},{"i":343,"s":"Sabuk Kain","n":"Balutan kulit","l":15,"q":0},{"i":344,"s":"Sabuk Kain","n":"Balutan diperkeras kulit","l":20,"q":0},{"i":345,"s":"Sabuk Kain","n":"Balutan bumi protection","l":25,"q":0},{"i":346,"s":"Sabuk Kain","n":"Akar Aconite Iblis","l":30,"q":0},{"i":347,"s":"Sabuk Kain","n":"Sabuk Penyihir Gelap","l":35,"q":0},{"i":348,"s":"Sabuk Kain","n":"Selempang kerajaan","l":40,"q":0},{"i":349,"s":"Sabuk Kain","n":"Sabuk kerajaan ketahanan","l":45,"q":0},{"i":350,"s":"Sabuk Kain","n":"Ikat pinggang kerajaan","l":50,"q":0},{"i":351,"s":"Sabuk Kain","n":"Ikat pinggang terberkati kerajaan","l":55,"q":0},{"i":352,"s":"Sabuk Kain","n":"Sabuk zirah roh","l":60,"q":0},{"i":353,"s":"Sabuk Kain","n":"Sabuk diperkuat zirah roh","l":65,"q":0},{"i":354,"s":"Sabuk Kain","n":"Sabuk surgawi protection","l":70,"q":0},{"i":355,"s":"Sepatu Plat","n":"Sepatu kayu","l":5,"q":0},{"i":356,"s":"Sepatu Plat","n":"Sepatu kayu berpaku","l":15,"q":0},{"i":357,"s":"Sepatu Plat","n":"Sepatu zirah baja","l":25,"q":0},{"i":358,"s":"Sepatu Plat","n":"Sepatu zirah berkualitas baja","l":35,"q":0},{"i":359,"s":"Sepatu Plat","n":"Pelindung tulang kering baja","l":45,"q":0},{"i":360,"s":"Sepatu Plat","n":"Pelindung tulang kering kerajaan","l":55,"q":0},{"i":361,"s":"Sepatu Plat","n":"Pelindung Tulang Kering Hero","l":65,"q":0},{"i":362,"s":"Sepatu Kulit","n":"Sepatu usang kulit","l":5,"q":0},{"i":363,"s":"Sepatu Kulit","n":"Sepatu bot kulit","l":15,"q":0},{"i":364,"s":"Sepatu Kulit","n":"Sepatu Yetihide","l":25,"q":0},{"i":365,"s":"Sepatu Kulit","n":"Kulit turnboots","l":35,"q":0},{"i":366,"s":"Sepatu Kulit","n":"Mewah turnboots","l":45,"q":0},{"i":367,"s":"Sepatu Kulit","n":"Sepatu bot berpaku keling tough kulit","l":55,"q":0},{"i":368,"s":"Sepatu Kulit","n":"Sepatu bot Cavalier","l":65,"q":0},{"i":369,"s":"Sepatu Kain","n":"Sepatu bot kain","l":5,"q":0},{"i":370,"s":"Sepatu Kain","n":"Sepatu bot kulit anak sapi","l":15,"q":0},{"i":371,"s":"Sepatu Kain","n":"Sepatu bot ujung terbuka kain","l":25,"q":0},{"i":372,"s":"Sepatu Kain","n":"Sepatu bot ujung terbuka kulit","l":35,"q":0},{"i":373,"s":"Sepatu Kain","n":"Terberkati swathes","l":45,"q":0},{"i":374,"s":"Sepatu Kain","n":"Sepatu mewah agility","l":55,"q":0},{"i":375,"s":"Sepatu Kain","n":"Sepatu bot berkualitas Lockseley","l":65,"q":0},{"i":382,"s":"Jubah","n":"Kain jubah tetua","l":56,"q":4},{"i":383,"s":"Jubah","n":"Kain jubah tetua","l":63,"q":4},{"i":384,"s":"Jubah","n":"Kain jubah tetua","l":70,"q":4},{"i":391,"s":"Jubah","n":"Tudung Bangsawan","l":56,"q":4},{"i":392,"s":"Jubah","n":"Tudung Bangsawan","l":63,"q":4},{"i":393,"s":"Jubah","n":"Tudung Bangsawan","l":70,"q":4},{"i":400,"s":"Jubah","n":"Jubah Yeti kulit","l":56,"q":4},{"i":401,"s":"Jubah","n":"Jubah Yeti kulit","l":63,"q":4},{"i":402,"s":"Jubah","n":"Jubah Yeti kulit","l":70,"q":4},{"i":409,"s":"Jubah","n":"Mantel senja malam","l":56,"q":4},{"i":410,"s":"Jubah","n":"Mantel senja malam","l":63,"q":4},{"i":411,"s":"Jubah","n":"Mantel senja malam","l":70,"q":4},{"i":418,"s":"Jubah","n":"Jubah kulit beruang","l":56,"q":4},{"i":419,"s":"Jubah","n":"Jubah kulit beruang","l":63,"q":4},{"i":420,"s":"Jubah","n":"Jubah kulit beruang","l":70,"q":4},{"i":427,"s":"Jubah","n":"Penutup kepala eteris biru langit","l":56,"q":4},{"i":428,"s":"Jubah","n":"Penutup kepala eteris biru langit","l":63,"q":4},{"i":429,"s":"Jubah","n":"Penutup kepala eteris biru langit","l":70,"q":4},{"i":436,"s":"Kalung","n":"Kalung iolite","l":56,"q":4},{"i":437,"s":"Kalung","n":"Kalung iolite","l":63,"q":4},{"i":438,"s":"Kalung","n":"Kalung iolite","l":70,"q":4},{"i":445,"s":"Kalung","n":"Rantai leher api","l":56,"q":4},{"i":446,"s":"Kalung","n":"Rantai leher api","l":63,"q":4},{"i":447,"s":"Kalung","n":"Rantai leher api","l":70,"q":4},{"i":454,"s":"Kalung","n":"Kalung batu darah","l":56,"q":4},{"i":455,"s":"Kalung","n":"Kalung batu darah","l":63,"q":4},{"i":456,"s":"Kalung","n":"Kalung batu darah","l":70,"q":4},{"i":463,"s":"Kalung","n":"Jimat ajaib","l":56,"q":4},{"i":464,"s":"Kalung","n":"Jimat ajaib","l":63,"q":4},{"i":465,"s":"Kalung","n":"Jimat ajaib","l":70,"q":4},{"i":472,"s":"Kalung","n":"Nefrit manik iblis","l":56,"q":4},{"i":473,"s":"Kalung","n":"Nefrit manik iblis","l":63,"q":4},{"i":474,"s":"Kalung","n":"Nefrit manik iblis","l":70,"q":4},{"i":481,"s":"Kalung","n":"Terberkati tasbih","l":56,"q":4},{"i":482,"s":"Kalung","n":"Terberkati tasbih","l":63,"q":4},{"i":483,"s":"Kalung","n":"Terberkati tasbih","l":70,"q":4},{"i":490,"s":"Kalung","n":"Liontin psikis wawasan","l":56,"q":4},{"i":491,"s":"Kalung","n":"Liontin psikis wawasan","l":63,"q":4},{"i":492,"s":"Kalung","n":"Liontin psikis wawasan","l":70,"q":4},{"i":499,"s":"Cincin","n":"Cincin perak berlapis","l":56,"q":4},{"i":500,"s":"Cincin","n":"Cincin perak berlapis","l":63,"q":4},{"i":501,"s":"Cincin","n":"Cincin perak berlapis","l":70,"q":4},{"i":508,"s":"Cincin","n":"Cincin rubi","l":56,"q":4},{"i":509,"s":"Cincin","n":"Cincin rubi","l":63,"q":4},{"i":510,"s":"Cincin","n":"Cincin rubi","l":70,"q":4},{"i":517,"s":"Cincin","n":"Mahkota lingkar malam perayaan","l":56,"q":4},{"i":518,"s":"Cincin","n":"Mahkota lingkar malam perayaan","l":63,"q":4},{"i":519,"s":"Cincin","n":"Mahkota lingkar malam perayaan","l":70,"q":4},{"i":526,"s":"Cincin","n":"Mata kekacauan","l":56,"q":4},{"i":527,"s":"Cincin","n":"Mata kekacauan","l":63,"q":4},{"i":528,"s":"Cincin","n":"Mata kekacauan","l":70,"q":4},{"i":535,"s":"Cincin","n":"Cincin emas keteguhan","l":56,"q":4},{"i":536,"s":"Cincin","n":"Cincin emas keteguhan","l":63,"q":4},{"i":537,"s":"Cincin","n":"Cincin emas keteguhan","l":70,"q":4},{"i":544,"s":"Cincin","n":"Cincin giok","l":56,"q":4},{"i":545,"s":"Cincin","n":"Cincin giok","l":63,"q":4},{"i":546,"s":"Cincin","n":"Cincin giok","l":70,"q":4},{"i":553,"s":"Cincin","n":"Bulu kelincahan","l":56,"q":4},{"i":554,"s":"Cincin","n":"Bulu kelincahan","l":63,"q":4},{"i":555,"s":"Cincin","n":"Bulu kelincahan","l":70,"q":4},{"i":556,"s":"Senjata Pedang & Perisai","n":"Bilah Prajurit","l":11,"q":0},{"i":557,"s":"Senjata Pendeta","n":"Embrace Freedom","l":11,"q":0},{"i":558,"s":"Senjata Belati","n":"Belati perak","l":11,"q":0},{"i":559,"s":"Senjata Penyihir","n":"Tongkat Duri","l":11,"q":0},{"i":560,"s":"Senjata Busur","n":"Busur Panjang Robin Hood","l":11,"q":0},{"i":564,"s":"Senjata Pedang & Perisai","n":"Senjata Archangel","l":80,"q":0},{"i":565,"s":"Senjata Dua Tangan","n":"Kapak Elemental Liar","l":80,"q":0},{"i":566,"s":"Senjata Pendeta","n":"Spring cahaya","l":80,"q":0},{"i":567,"s":"Senjata Pendeta","n":"Jantung Raphael","l":80,"q":0},{"i":568,"s":"Senjata Belati","n":"Bilah Apollo","l":80,"q":0},{"i":569,"s":"Senjata Belati","n":"Bulu Ekor Phoenix","l":80,"q":0},{"i":570,"s":"Senjata Penyihir","n":"Pewahyu Astral","l":80,"q":0},{"i":571,"s":"Senjata Penyihir","n":"BoneStaff Dracula","l":80,"q":0},{"i":572,"s":"Senjata Busur","n":"Busur Windrider yang Ditingkatkan","l":80,"q":0},{"i":573,"s":"Senjata Senapan","n":"Master Blaster 3000","l":80,"q":0},{"i":574,"s":"Helm Plat","n":"Helm bersayap Angels","l":80,"q":0},{"i":575,"s":"Helm Kulit","n":"Topeng Musa","l":80,"q":0},{"i":576,"s":"Helm Kain","n":"Topeng Malaikat","l":80,"q":0},{"i":577,"s":"Zirah Plat","n":"Zirah Pelat Orichalcum","l":80,"q":0},{"i":578,"s":"Zirah Kulit","n":"Pelindung Dada Pemburu Iblis","l":80,"q":0},{"i":579,"s":"Zirah Kain","n":"Jubah Sihir Elemental","l":80,"q":0},{"i":580,"s":"Sabuk Plat","n":"Pelindung Pinggang Heracles","l":80,"q":0},{"i":581,"s":"Sabuk Kulit","n":"Sabuk Dunia Hantu","l":80,"q":0},{"i":582,"s":"Sabuk Kain","n":"Sabuk Kulit Leviathan","l":80,"q":0},{"i":583,"s":"Sepatu Plat","n":"Pelindung Tulang Kering Pengejar Matahari","l":80,"q":0},{"i":584,"s":"Sepatu Kulit","n":"Sepatu bot iblis naga kulit","l":80,"q":0},{"i":585,"s":"Sepatu Kain","n":"Sepatu Bot Penasihat Kerajaan","l":80,"q":0},{"i":586,"s":"Senjata Pedang & Perisai","n":"Perlengkapan Natal Kokoh","l":2,"q":0},{"i":587,"s":"Senjata Dua Tangan","n":"Paha Babi Berserker","l":2,"q":0},{"i":588,"s":"Senjata Pendeta","n":"Tongkat sihir suci holi","l":2,"q":0},{"i":589,"s":"Senjata Pendeta","n":"Tongkat Lonceng Pembantai Rudolph","l":2,"q":0},{"i":590,"s":"Senjata Belati","n":"Lolipop Beracun","l":2,"q":0},{"i":591,"s":"Senjata Belati","n":"Duri Penderitaan","l":2,"q":0},{"i":592,"s":"Senjata Penyihir","n":"Tongkat Ajaib Musim Dingin","l":2,"q":0},{"i":593,"s":"Senjata Penyihir","n":"Tongkat Permen Pembunuh","l":2,"q":0},{"i":594,"s":"Senjata Busur","n":"Busur Tanduk Berhidung Merah","l":2,"q":0},{"i":595,"s":"Senjata Senapan","n":"Senapan BB Red Rider","l":2,"q":0},{"i":596,"s":"Helm Plat","n":"Helm Kapten Pengawal","l":90,"q":0},{"i":597,"s":"Helm Kulit","n":"Helm Upacara Istana","l":90,"q":0},{"i":598,"s":"Helm Kain","n":"Topi Badut Istana Kerajaan","l":90,"q":0},{"i":599,"s":"Zirah Plat","n":"Pelindung Dada Mithril Menteri","l":90,"q":0},{"i":600,"s":"Zirah Kulit","n":"Zirah Kulit Orc","l":90,"q":0},{"i":601,"s":"Zirah Kain","n":"Jubah Perang Menteri","l":90,"q":0},{"i":602,"s":"Sabuk Plat","n":"Sabuk Berlapis Minster","l":90,"q":0},{"i":603,"s":"Sabuk Kulit","n":"Sabuk Kulit Menteri","l":90,"q":0},{"i":604,"s":"Sabuk Kain","n":"Kain Sabuk Menteri","l":90,"q":0},{"i":605,"s":"Sepatu Plat","n":"Pelindung Tulang Kering Perang Menteri","l":90,"q":0},{"i":606,"s":"Sepatu Kulit","n":"Sepatu Bot Kulit Menteri","l":90,"q":0},{"i":607,"s":"Sepatu Kain","n":"Sepatu Bot Menteri","l":90,"q":0},{"i":608,"s":"Senjata Pedang & Perisai","n":"Excalibur 2.0","l":90,"q":0},{"i":609,"s":"Senjata Dua Tangan","n":"Kapak Perang Berkilau","l":90,"q":0},{"i":610,"s":"Senjata Pendeta","n":"Tongkat Hadiah Orang Majus","l":90,"q":0},{"i":611,"s":"Senjata Pendeta","n":"Tongkat Suci Malaikat Agung","l":90,"q":0},{"i":612,"s":"Senjata Belati","n":"Bilah Pembunuh Ulung","l":90,"q":0},{"i":613,"s":"Senjata Belati","n":"Belati Menteri","l":90,"q":0},{"i":614,"s":"Senjata Penyihir","n":"Tongkat Sayap Bayi Naga","l":90,"q":0},{"i":615,"s":"Senjata Penyihir","n":"Tongkat Bayi Naga","l":90,"q":0},{"i":616,"s":"Senjata Busur","n":"Busur Pemanah Kerajaan","l":90,"q":0},{"i":617,"s":"Senjata Senapan","n":"Meriam Genggam","l":90,"q":0},{"i":618,"s":"Jubah","n":"Kain jubah tetua","l":77,"q":5},{"i":619,"s":"Jubah","n":"Kain jubah tetua","l":84,"q":5},{"i":620,"s":"Jubah","n":"Tudung Bangsawan","l":77,"q":5},{"i":621,"s":"Jubah","n":"Tudung Bangsawan","l":84,"q":5},{"i":622,"s":"Jubah","n":"Jubah Yeti kulit","l":77,"q":5},{"i":623,"s":"Jubah","n":"Jubah Yeti kulit","l":84,"q":5},{"i":624,"s":"Jubah","n":"Mantel senja malam","l":77,"q":5},{"i":625,"s":"Jubah","n":"Mantel senja malam","l":84,"q":5},{"i":626,"s":"Jubah","n":"Jubah kulit beruang","l":77,"q":5},{"i":627,"s":"Jubah","n":"Jubah kulit beruang","l":84,"q":5},{"i":628,"s":"Jubah","n":"Penutup kepala eteris biru langit","l":77,"q":5},{"i":629,"s":"Jubah","n":"Penutup kepala eteris biru langit","l":84,"q":5},{"i":630,"s":"Kalung","n":"Kalung iolite","l":77,"q":5},{"i":631,"s":"Kalung","n":"Kalung iolite","l":84,"q":5},{"i":632,"s":"Kalung","n":"Rantai leher api","l":77,"q":5},{"i":633,"s":"Kalung","n":"Rantai leher api","l":84,"q":5},{"i":634,"s":"Kalung","n":"Kalung batu darah","l":77,"q":5},{"i":635,"s":"Kalung","n":"Kalung batu darah","l":84,"q":5},{"i":636,"s":"Kalung","n":"Jimat ajaib","l":77,"q":5},{"i":637,"s":"Kalung","n":"Jimat ajaib","l":84,"q":5},{"i":638,"s":"Kalung","n":"Nefrit manik iblis","l":77,"q":5},{"i":639,"s":"Kalung","n":"Nefrit manik iblis","l":84,"q":5},{"i":640,"s":"Kalung","n":"Terberkati tasbih","l":77,"q":5},{"i":641,"s":"Kalung","n":"Terberkati tasbih","l":84,"q":5},{"i":642,"s":"Kalung","n":"Liontin psikis wawasan","l":77,"q":5},{"i":643,"s":"Kalung","n":"Liontin psikis wawasan","l":84,"q":5},{"i":644,"s":"Cincin","n":"Cincin perak berlapis","l":77,"q":5},{"i":645,"s":"Cincin","n":"Cincin perak berlapis","l":84,"q":5},{"i":646,"s":"Cincin","n":"Cincin rubi","l":77,"q":5},{"i":647,"s":"Cincin","n":"Cincin rubi","l":84,"q":5},{"i":648,"s":"Cincin","n":"Mahkota lingkar malam perayaan","l":77,"q":5},{"i":649,"s":"Cincin","n":"Mahkota lingkar malam perayaan","l":84,"q":5},{"i":650,"s":"Cincin","n":"Mata kekacauan","l":77,"q":5},{"i":651,"s":"Cincin","n":"Mata kekacauan","l":84,"q":5},{"i":652,"s":"Cincin","n":"Cincin emas keteguhan","l":77,"q":5},{"i":653,"s":"Cincin","n":"Cincin emas keteguhan","l":84,"q":5},{"i":654,"s":"Cincin","n":"Cincin giok","l":77,"q":5},{"i":655,"s":"Cincin","n":"Cincin giok","l":84,"q":5},{"i":656,"s":"Cincin","n":"Bulu kelincahan","l":77,"q":5},{"i":657,"s":"Cincin","n":"Bulu kelincahan","l":84,"q":5},{"i":664,"s":"Jubah","n":"Mantel Badut Istana Kerajaan","l":56,"q":4},{"i":665,"s":"Jubah","n":"Mantel Badut Istana Kerajaan","l":63,"q":4},{"i":666,"s":"Jubah","n":"Mantel Badut Istana Kerajaan","l":70,"q":4},{"i":667,"s":"Jubah","n":"Mantel Badut Istana Kerajaan","l":77,"q":5},{"i":668,"s":"Jubah","n":"Mantel Badut Istana Kerajaan","l":84,"q":5},{"i":669,"s":"Senjata Pedang & Perisai","n":"Pedang Kapten","l":1,"q":0},{"i":670,"s":"Senjata Dua Tangan","n":"Palu Thor","l":1,"q":0},{"i":671,"s":"Senjata Pendeta","n":"Tongkat Sihir Grote","l":1,"q":0},{"i":672,"s":"Senjata Belati","n":"Sarung Tangan Hulk","l":1,"q":0},{"i":673,"s":"Senjata Penyihir","n":"Tongkat Sihir Loki","l":1,"q":0},{"i":674,"s":"Senjata Busur","n":"Busur Elang","l":1,"q":0},{"i":675,"s":"Senjata Senapan","n":"Senapan Elemental","l":1,"q":0},{"i":676,"s":"Zirah Plat","n":"Set Zirah Besi","l":1,"q":0},{"i":677,"s":"Zirah Kulit","n":"Kulit Bangsawan","l":1,"q":0},{"i":678,"s":"Zirah Kain","n":"Jubah Loki","l":1,"q":0},{"i":679,"s":"Jubah","n":"Jubah Universal","l":1,"q":0},{"i":680,"s":"Kalung","n":"Kalung Universal","l":1,"q":0},{"i":681,"s":"Cincin","n":"Cincin Universal","l":1,"q":0},{"i":682,"s":"Senjata Pedang & Perisai","n":"Pedang dan Perisai Halloween","l":1,"q":0},{"i":683,"s":"Senjata Dua Tangan","n":"Palu Labu Halloween","l":1,"q":0},{"i":684,"s":"Senjata Pendeta","n":"Grand Forks","l":1,"q":0},{"i":685,"s":"Senjata Belati","n":"Belati Halloween","l":1,"q":0},{"i":686,"s":"Senjata Penyihir","n":"Tongkat Sihir Halloween","l":1,"q":0},{"i":687,"s":"Senjata Busur","n":"Busur Halloween","l":1,"q":0},{"i":688,"s":"Senjata Senapan","n":"Senapan Payung Halloween","l":1,"q":0}];
+const GEAR_BY_INDEX = new Map(GEAR_CATALOG.map(g => [g.i, g]));
+let mailGear = [];
+function gearName(i) { const g = GEAR_BY_INDEX.get(Number(i)); return g ? g.n : "Item #" + i; }
+function qualityLabel(q, index) {
+  const g = GEAR_BY_INDEX.get(Number(index)); const qq = Number(q) || (g ? g.q : 0);
+  return qq === 4 ? "Kuning" : qq === 5 ? "Merah" : "Bawaan";
+}
+function renderGearItems() {
+  const slot = admin$("gearSlot").value, q = admin$("gearSearch").value.trim().toLowerCase();
+  const list = GEAR_CATALOG.filter(g => (!slot || g.s === slot) && (!q || g.n.toLowerCase().includes(q)));
+  admin$("gearItem").innerHTML = list.slice(0, 300).map(g => `<option value="${g.i}">${escapeHtml(g.n)} — Lv ${g.l} (#${g.i})</option>`).join("") || "<option value=''>Tidak ada item cocok</option>";
+  syncGearQuality();
+}
+function syncGearQuality() {
+  const g = GEAR_BY_INDEX.get(Number(admin$("gearItem").value)); const sel = admin$("gearQuality");
+  if (g && g.q) { sel.value = String(g.q); sel.disabled = true; } else sel.disabled = false;
+}
+function renderGearList() {
+  admin$("gearList").innerHTML = mailGear.map((g, i) => `<div class="gearRow"><span>${escapeHtml(gearName(g.index))} <span class="${g.quality === 5 ? "qR" : "qY"}">${qualityLabel(g.quality, g.index)}</span> x${g.count}</span><button type="button" class="ghost gearDel" data-i="${i}">Hapus</button></div>`).join("");
+  admin$("gearList").querySelectorAll(".gearDel").forEach(b => b.onclick = () => { mailGear.splice(Number(b.dataset.i), 1); renderGearList(); });
+}
+(function initGearPicker() {
+  const slots = [...new Set(GEAR_CATALOG.map(g => g.s))];
+  admin$("gearSlot").innerHTML = '<option value="">Semua bagian</option>' + slots.map(s => `<option>${escapeHtml(s)}</option>`).join("");
+  admin$("gearSlot").onchange = renderGearItems; admin$("gearSearch").oninput = renderGearItems; admin$("gearItem").onchange = syncGearQuality;
+  admin$("btnGearAdd").onclick = () => {
+    const index = Number(admin$("gearItem").value), count = Number(admin$("gearCount").value || 1);
+    const g = GEAR_BY_INDEX.get(index); if (!g) { admin$("playerMailStatus").textContent = "Pilih item peralatan dulu."; return; }
+    if (!Number.isInteger(count) || count < 1 || count > 99) { admin$("playerMailStatus").textContent = "Jumlah item harus 1–99."; return; }
+    const quality = g.q || Number(admin$("gearQuality").value);
+    const ex = mailGear.find(x => x.index === index && x.quality === quality);
+    if (ex) ex.count = Math.min(99, ex.count + count);
+    else { if (mailGear.length >= 10) { admin$("playerMailStatus").textContent = "Maksimal 10 jenis item per surat."; return; } mailGear.push({ index, quality, count }); }
+    admin$("playerMailStatus").textContent = ""; renderGearList();
+  };
+
+  // v1.3.2: 6 tombol cepat Item Universal (Jubah/Kalung/Cincin x Kuning/Merah)
+  const UNI = [[679,"Jubah"],[680,"Kalung"],[681,"Cincin"]];
+  admin$("uniQuick").innerHTML = UNI.flatMap(([i, n]) => [[4,"Kuning"],[5,"Merah"]].map(([q, ql]) => `<button type="button" class="ghost uniBtn" data-i="${i}" data-q="${q}">${n} Universal ${ql}</button>`)).join("");
+  admin$("uniQuick").querySelectorAll(".uniBtn").forEach(b => b.onclick = () => {
+    const index = Number(b.dataset.i), quality = Number(b.dataset.q), count = Number(admin$("gearCount").value || 1);
+    if (!Number.isInteger(count) || count < 1 || count > 99) { admin$("playerMailStatus").textContent = "Jumlah item harus 1–99."; return; }
+    const ex = mailGear.find(x => x.index === index && x.quality === quality);
+    if (ex) ex.count = Math.min(99, ex.count + count);
+    else { if (mailGear.length >= 10) { admin$("playerMailStatus").textContent = "Maksimal 10 jenis item per surat."; return; } mailGear.push({ index, quality, count }); }
+    admin$("playerMailStatus").textContent = ""; renderGearList();
+  });
+  renderGearItems(); renderGearList();
+})();
+
+// ---------------- v1.1.2: Hapus Akun Pemain ----------------
+let delTarget = null;
+function openDeletePlayer(p) {
+  delTarget = p;
+  admin$("delPlayerInfo").textContent = `${p.nickname || p.google_name || "Tanpa nama"} • ID ${p.player_id ?? "-"} • ${p.email || "-"}`;
+  admin$("delPlayerId").value = ""; admin$("delPlayerReason").value = ""; admin$("delPlayerStatus").textContent = "";
+  admin$("delPlayerDlg").showModal();
+}
+admin$("btnDelCancel").onclick = () => admin$("delPlayerDlg").close();
+admin$("btnDelConfirm").onclick = async () => {
+  const st = admin$("delPlayerStatus"), btn = admin$("btnDelConfirm");
+  if (!delTarget) return;
+  if (admin$("delPlayerId").value.trim() !== String(delTarget.player_id ?? "")) { st.textContent = "ID pemain yang diketik tidak cocok."; return; }
+  if (admin$("delPlayerReason").value.trim().length < 4) { st.textContent = "Alasan wajib diisi (minimal 4 karakter)."; return; }
+  btn.disabled = true; st.textContent = "Menghapus akun...";
+  try {
+    await gameAdminRequest("delete_google_player", { player_uuid: delTarget.player_uuid, confirm_player_id: admin$("delPlayerId").value.trim(), reason: admin$("delPlayerReason").value.trim() });
+    admin$("delPlayerDlg").close(); delTarget = null;
+    await loadGooglePlayers(); refreshActivityQuietly();
+  } catch (e) { st.textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+
+// ---------------- Cave Boss scheduler UI (v16) ----------------
+const CAVE_BOSS_DIFFICULTIES = ["normal", "hard", "elite", "nightmare", "custom"];
+const bossPad = n => String(n).padStart(2, "0");
+function bossInputValue(row, key, fallback) {
+  const v = row && row[key] !== undefined && row[key] !== null ? row[key] : fallback;
+  return String(v);
+}
+function renderCaveBossHours(rows) {
+  const byHour = new Map((Array.isArray(rows) ? rows : []).map(r => [Number(r.hour_local), r]));
+  const host = admin$("caveBossHourRows");
+  host.innerHTML = Array.from({length: 24}, (_, hour) => {
+    const r = byHour.get(hour) || {};
+    const nextHour = (hour + 1) % 24;
+    const enabled = !!r.enabled;
+    const id = `caveBossSlot${hour}`;
+    const options = CAVE_BOSS_DIFFICULTIES.map(d => `<option value="${d}" ${bossInputValue(r,"difficulty","normal")===d?"selected":""}>${d[0].toUpperCase()+d.slice(1)}</option>`).join("");
+    return `<div class="bossSlot" data-cave-boss-hour="${hour}">
+      <div class="bossSlotHead"><strong>${bossPad(hour)}:00–${bossPad(nextHour)}:00 WIB</strong><label class="bossToggle"><input type="checkbox" class="boss-enabled" ${enabled?"checked":""}> Aktif</label></div>
+      <div class="bossGrid">
+        <label for="${id}Id">Boss ID<input id="${id}Id" data-field="boss_id" maxlength="80" value="${escapeHtml(bossInputValue(r,"boss_id",""))}" placeholder="cave_boss_01"></label>
+        <label for="${id}Name">Nama Boss<input id="${id}Name" data-field="boss_name" maxlength="120" value="${escapeHtml(bossInputValue(r,"boss_name",""))}" placeholder="Nama Boss"></label>
+        <label for="${id}Difficulty">Difficulty<select id="${id}Difficulty" data-field="difficulty">${options}</select></label>
+        <label for="${id}Hp">Pengali HP<input id="${id}Hp" data-field="hp_multiplier" type="number" min="0.1" max="10000" step="0.1" value="${escapeHtml(bossInputValue(r,"hp_multiplier",1))}"></label>
+        <label for="${id}Duration">Durasi (menit)<input id="${id}Duration" data-field="spawn_minutes" type="number" min="1" max="60" step="1" value="${escapeHtml(bossInputValue(r,"spawn_minutes",60))}"></label>
+        <label for="${id}Rewards">Reward JSON<textarea id="${id}Rewards" data-field="reward_config" rows="2" spellcheck="false">${escapeHtml(pretty(r.reward_config || {}))}</textarea></label>
+      </div>
+    </div>`;
+  }).join("");
+}
+function collectCaveBossHours() {
+  const slots = [...admin$("caveBossHourRows").querySelectorAll("[data-cave-boss-hour]")];
+  return slots.map(slot => {
+    const read = key => slot.querySelector(`[data-field="${key}"]`).value;
+    let rewards;
+    try { rewards = JSON.parse(read("reward_config") || "{}"); }
+    catch { throw new Error(`Reward JSON di slot jam ${bossPad(Number(slot.dataset.caveBossHour))}:00 tidak valid.`); }
+    if (!rewards || Array.isArray(rewards) || typeof rewards !== "object") throw new Error(`Reward di slot jam ${bossPad(Number(slot.dataset.caveBossHour))}:00 harus berupa objek JSON.`);
+    return {
+      hour_local: Number(slot.dataset.caveBossHour),
+      enabled: slot.querySelector(".boss-enabled").checked,
+      boss_id: read("boss_id").trim(), boss_name: read("boss_name").trim(),
+      difficulty: read("difficulty"), hp_multiplier: Number(read("hp_multiplier")),
+      spawn_minutes: Number(read("spawn_minutes")), reward_config: rewards
+    };
+  });
+}
+function showCaveBossStatus(msg, good=false, target="caveBossLiveStatus") {
+  const node = admin$(target); if (!node) return;
+  node.style.color = good ? "var(--ok)" : ""; node.textContent = msg;
+}
+function renderCaveBossLogs(rows) {
+  admin$("caveBossLogRows").innerHTML = !rows || !rows.length
+    ? "<tr><td colspan='4'>Belum ada riwayat Boss.</td></tr>"
+    : rows.map(r => `<tr><td>${escapeHtml(formatDate(r.created_at))}</td><td>${escapeHtml(r.action)}</td><td>${escapeHtml(r.admin_user_id || "-")}</td><td>${escapeHtml(r.reason || "")}<br><span class="mini">${escapeHtml(pretty(r.details || {}))}</span></td></tr>`).join("");
+}
+function renderCaveBossState(data) {
+  const current = data.active_boss || {active:false, reason:"state unavailable"};
+  const override = data.override || {};
+  const overrideActive = !!override.enabled && !!override.expires_at && new Date(override.expires_at).getTime() > Date.now();
+  const state = {
+    WIB: new Date().toLocaleString("id-ID", {timeZone:"Asia/Jakarta", dateStyle:"full", timeStyle:"medium"}),
+    boss_yang_akan_dipakai: current,
+    override_manual: {active: overrideActive, boss_id: override.boss_id || "", boss_name: override.boss_name || "", starts_at: override.starts_at || null, expires_at: override.expires_at || null},
+    slot_aktif_dikonfigurasi: (data.hours || []).filter(r => !!r.enabled).length + "/24"
+  };
+  showCaveBossStatus(pretty(state));
+}
+async function loadCaveBossAdmin() {
+  const status = admin$("caveBossLiveStatus");
+  if (!creds) { status.textContent = "Login admin utama diperlukan untuk membaca konfigurasi Boss."; return; }
+  status.textContent = "Memuat jadwal dan status Boss dari Supabase...";
+  admin$("btnCaveBossRefresh").disabled = true;
+  try {
+    const data = await gameAdminRequest("get_cave_boss_admin");
+    renderCaveBossHours(data.hours || []);
+    renderCaveBossState(data);
+    renderCaveBossLogs(data.logs || []);
+    showCaveBossStatus(pretty({
+      WIB: new Date().toLocaleString("id-ID", {timeZone:"Asia/Jakarta", dateStyle:"full", timeStyle:"medium"}),
+      boss_aktif: data.active_boss || {active:false},
+      override_manual: data.override || null,
+      slot_otomatis_aktif: (data.hours || []).filter(r => !!r.enabled).length + "/24"
+    }));
+    return data;
+  } catch (e) {
+    showCaveBossStatus("Gagal memuat pengaturan Boss: " + e.message + "\nPastikan migrasi SQL v16 dan Edge Function game-admin v16 sudah dideploy.");
+  } finally { admin$("btnCaveBossRefresh").disabled = false; }
+}
+admin$("btnCaveBossRefresh").onclick = () => { loadCaveBossAdmin(); if (typeof loadHeroAdmin === "function") loadHeroAdmin(); };
+admin$("btnCaveBossSaveSchedule").onclick = async () => {
+  const btn = admin$("btnCaveBossSaveSchedule"); btn.disabled = true;
+  showCaveBossStatus("Menyimpan semua 24 slot...", false, "caveBossScheduleMsg");
+  try {
+    const reason = admin$("caveBossScheduleReason").value.trim();
+    if (reason.length < 4) throw new Error("Alasan perubahan jadwal minimal 4 karakter.");
+    const hours = collectCaveBossHours();
+    if (!confirm("Simpan konfigurasi seluruh 24 slot Boss Gua? Slot yang tidak diaktifkan akan tetap nonaktif.")) return;
+    await gameAdminRequest("save_cave_boss_schedule", {hours, reason});
+    showCaveBossStatus("Berhasil menyimpan 24 slot di Supabase. Game membaca jadwal ini dari server dalam kisaran 15 detik (login Google langsung).", true, "caveBossScheduleMsg");
+    await loadCaveBossAdmin();
+    refreshActivityQuietly();
+  } catch (e) { showCaveBossStatus(e.message, false, "caveBossScheduleMsg"); }
+  finally { btn.disabled = false; }
+};
+
+// ---------------- Event Shop admin UI (v17) ----------------
+function toLocalDateTimeInput(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const wib = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+  const pad = n => String(n).padStart(2, "0");
+  return `${wib.getUTCFullYear()}-${pad(wib.getUTCMonth()+1)}-${pad(wib.getUTCDate())}T${pad(wib.getUTCHours())}:${pad(wib.getUTCMinutes())}`;
+}
+function fromLocalDateTimeInput(id, required) {
+  const value = admin$(id).value;
+  if (!value) { if (required) throw new Error("Tanggal dan waktu mulai/berakhir wajib diisi."); return null; }
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) throw new Error("Format tanggal Event Shop tidak valid.");
+  return value + ":00+07:00";
+}
+function addEventStoreItem(item) {
+  item = item || {};
+  const host = admin$("eventStoreItems");
+  const index = host.querySelectorAll(".storeItem").length;
+  const card = document.createElement("div");
+  card.className = "storeItem";
+  card.innerHTML = `
+    <div class="storeItemHead"><strong>Item #${index+1}</strong><button type="button" class="ghost removeStoreItem">Hapus</button></div>
+    <div class="storeItemGrid">
+      <label>Kunci item<input data-field="item_key" maxlength="64" value="${escapeHtml(item.item_key || "item_"+(index+1))}"></label>
+      <label>Nama item<input data-field="item_name" maxlength="80" value="${escapeHtml(item.item_name || "")}"></label>
+      <label>Harga Mata Event<input data-field="price_eyes" inputmode="numeric" value="${escapeHtml(item.price_eyes ?? 0)}"></label>
+      <label>Tipe item<input data-field="item_type" maxlength="32" value="${escapeHtml(item.item_type || "gear")}"></label>
+      <label>ID item native (opsional)<input data-field="native_item_id" type="number" value="${escapeHtml(item.native_item_id ?? "")}"></label>
+      <label>Urutan<input data-field="sort_order" type="number" min="0" max="100000" value="${escapeHtml(item.sort_order ?? index)}"></label>
+      <label>URL gambar (HTTPS)<input data-field="image_url" maxlength="2048" value="${escapeHtml(item.image_url || "")}" placeholder="https://..."></label>
+      <label>Deskripsi<input data-field="description" maxlength="180" value="${escapeHtml(item.description || "")}"></label>
+      <label style="display:flex;align-items:center;gap:8px"><input data-field="enabled" type="checkbox" ${item.enabled === false ? "" : "checked"}> Tampilkan item</label>
+      <label>Payload JSON<textarea data-field="item_payload" spellcheck="false">${escapeHtml(pretty(item.item_payload || {}))}</textarea></label>
+    </div>`;
+  card.querySelector(".removeStoreItem").onclick = () => card.remove();
+  host.appendChild(card);
+}
+function renderEventStoreItems(items) {
+  admin$("eventStoreItems").innerHTML = "";
+  (Array.isArray(items) ? items : []).forEach(addEventStoreItem);
+  if (!items || !items.length) addEventStoreItem({});
+}
+function collectEventStoreItems() {
+  return Array.from(admin$("eventStoreItems").querySelectorAll(".storeItem")).map((card, i) => {
+    const val = key => card.querySelector(`[data-field="${key}"]`);
+    let payload; try { payload = JSON.parse(val("item_payload").value || "{}"); } catch { throw new Error(`Payload JSON item #${i+1} tidak valid.`); }
+    if (!payload || Array.isArray(payload) || typeof payload !== "object") throw new Error(`Payload item #${i+1} harus objek JSON.`);
+    const nativeId = val("native_item_id").value.trim();
+    const price = val("price_eyes").value.trim();
+    const order = val("sort_order").value.trim();
+    if (!/^\d{1,19}$/.test(price)) throw new Error(`Harga item #${i+1} harus bilangan bulat non-negatif.`);
+    if (!/^\d{1,6}$/.test(order)) throw new Error(`Urutan item #${i+1} tidak valid.`);
+    if (nativeId && !/^-?\d+$/.test(nativeId)) throw new Error(`ID native item #${i+1} harus bilangan bulat.`);
+    return {
+      item_key: val("item_key").value.trim(), item_name: val("item_name").value.trim(),
+      description: val("description").value.trim(), image_url: val("image_url").value.trim(),
+      price_eyes: price, item_type: val("item_type").value.trim() || "gear",
+      native_item_id: nativeId ? Number(nativeId) : null, item_payload: payload,
+      enabled: val("enabled").checked, sort_order: Number(order)
+    };
+  });
+}
+async function loadEventStoreAdmin() {
+  const status = admin$("eventStoreStatus"); status.textContent = "Memuat konfigurasi Event Shop...";
+  try {
+    const data = await gameAdminRequest("get_event_store_admin");
+    const c = data.config || {};
+    admin$("eventStoreEnabled").checked = !!c.enabled;
+    assignInput("eventStoreTitle", c.title || "Halloween Store");
+    assignInput("eventStoreBanner", c.banner_text || "REFRESH IN");
+    assignInput("eventStoreStart", toLocalDateTimeInput(c.starts_at));
+    assignInput("eventStoreEnd", toLocalDateTimeInput(c.ends_at));
+    assignInput("eventStoreRepeat", c.recurrence || "once");
+    assignInput("eventStoreRepeatUntil", toLocalDateTimeInput(c.repeat_until));
+    assignInput("eventStoreRefresh", c.refresh_minutes ?? 120);
+    renderEventStoreItems(data.items || []);
+    const logs = data.logs || [];
+    admin$("eventStoreLogRows").innerHTML = !logs.length ? "<tr><td colspan='4'>Belum ada riwayat.</td></tr>" : logs.map(r =>
+      `<tr><td>${escapeHtml(formatDate(r.created_at))}</td><td>${escapeHtml(r.action)}</td><td>${escapeHtml(r.admin_user_id || "-")}</td><td>${escapeHtml(r.reason)}</td></tr>`
+    ).join("");
+    status.textContent = "Event Shop berhasil dimuat. " + (data.items || []).length + " item tersimpan.";
+  } catch (e) { status.textContent = "Gagal memuat Event Shop: " + e.message + ". Jalankan migrasi v17 dan deploy Edge Function terbaru."; }
+}
+admin$("btnEventStoreAddItem").onclick = () => addEventStoreItem({});
+admin$("btnEventStoreSave").onclick = async () => {
+  const btn = admin$("btnEventStoreSave"); btn.disabled = true;
+  const status = admin$("eventStoreStatus"); status.textContent = "Menyimpan Event Shop...";
+  try {
+    const config = {
+      enabled: admin$("eventStoreEnabled").checked,
+      title: admin$("eventStoreTitle").value.trim(),
+      banner_text: admin$("eventStoreBanner").value.trim(),
+      starts_at: fromLocalDateTimeInput("eventStoreStart", admin$("eventStoreEnabled").checked),
+      ends_at: fromLocalDateTimeInput("eventStoreEnd", admin$("eventStoreEnabled").checked),
+      recurrence: admin$("eventStoreRepeat").value,
+      repeat_until: fromLocalDateTimeInput("eventStoreRepeatUntil", false),
+      refresh_minutes: Number(admin$("eventStoreRefresh").value || 120)
+    };
+    const items = collectEventStoreItems();
+    const reason = requiredReason("eventStoreReason");
+    if (!confirm(`Simpan Event Shop ${config.enabled ? "AKTIF" : "NONAKTIF"} dengan ${items.length} item?`)) return;
+    await gameAdminRequest("save_event_store", {config, items, reason});
+    status.textContent = "Event Shop berhasil disimpan. Game membaca status dan katalog dari server dalam kisaran 10 detik.";
+    await loadEventStoreAdmin();
+    refreshActivityQuietly();
+  } catch (e) { status.textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+
+
+// ---------------- v1.2.0: Bos Dunia (otomatis berurutan + Darah) ----------------
+let wbLoaded = null;
+const WB_ORDER = ["beholder", "centaur", "alchemist"];
+const WB_NAMES = { beholder: "Beholder", centaur: "Centaur", alchemist: "Alchemist" };
+const wbNum = n => Number(n).toLocaleString("id-ID");
+function wbRenderMode() {
+  const auto = admin$("wbAuto").checked;
+  admin$("wbManualBox").style.display = auto ? "none" : "";
+  const act = wbLoaded && wbLoaded.active_match;
+  const cur = act ? act.boss_name : "";
+  if (auto) {
+    admin$("wbOrderPreview").innerHTML = "Urutan: " + WB_ORDER.map(n => n === cur ? "<b>" + WB_NAMES[n] + " (sekarang)</b>" : WB_NAMES[n]).join(" → ") + " → ulang. Bos berikutnya muncul setelah bos sekarang mati.";
+  } else {
+    admin$("wbOrderPreview").textContent = "Selalu: " + (WB_NAMES[admin$("wbFixedBoss").value] || admin$("wbFixedBoss").value) + ". Setelah mati muncul lagi dengan Darah penuh.";
+  }
+}
+function wbFill(s, stats) {
+  admin$("wbEnabled").checked = !!s.enabled;
+  admin$("wbAuto").checked = s.auto_mode !== false;
+  admin$("wbFixedBoss").value = WB_ORDER.indexOf(s.fixed_boss) >= 0 ? s.fixed_boss : "centaur";
+  admin$("wbRespawn").value = s.respawn_seconds == null ? 120 : s.respawn_seconds;
+  admin$("wbCooldown").value = s.attack_cooldown_seconds == null ? 60 : s.attack_cooldown_seconds;
+  admin$("wbNextBoss").value = WB_ORDER.indexOf(s.next_boss) >= 0 ? s.next_boss : "";
+  wbRenderMode();
+}
+function wbRenderMatches(rows, active) {
+  const tb = admin$("wbMatchRows");
+  const list = Array.isArray(rows) ? rows : [];
+  tb.innerHTML = list.length ? list.map(m => {
+    const isActive = active && active.match_id === m.match_id;
+    const status = m.killed_at ? "MATI " + formatDate(m.killed_at) : (isActive ? "BERTARUNG ●" : "berakhir " + formatDate(m.ends_at));
+    return `<tr><td>${escapeHtml(m.match_id)}</td><td>${escapeHtml(WB_NAMES[m.boss_name] || m.boss_name)}</td><td>${escapeHtml(formatDate(m.starts_at))}</td><td>${escapeHtml(status)}</td><td>${escapeHtml(wbNum(m.cur_hp))} / ${escapeHtml(wbNum(m.total_hp))}</td></tr>`;
+  }).join("") : '<tr><td colspan="5">Belum ada pertarungan.</td></tr>';
+}
+async function loadWorldBossAdmin() {
+  const status = admin$("wbStatus"); if (!status) return;
+  status.textContent = "Memuat...";
+  try {
+    const res = await gameAdminRequest("get_world_boss_admin");
+    wbLoaded = res;
+    wbFill(res.settings || {}, res.boss_stats);
+    wbRenderMatches(res.matches, res.active_match);
+    const act = res.active_match;
+    const nm = act ? (WB_NAMES[act.boss_name] || act.boss_name) : "";
+    admin$("wbStatusChips").innerHTML = act
+      ? (act.killed_at
+          ? `<button type="button" class="ghost">${escapeHtml(nm)} DIKALAHKAN · bos berikutnya segera muncul</button>`
+          : `<button type="button" class="on">BERTARUNG · ${escapeHtml(nm)} · HP ${escapeHtml(wbNum(act.cur_hp))} / ${escapeHtml(wbNum(act.total_hp))}</button>`)
+      : `<button type="button" class="ghost">${res.settings && res.settings.enabled ? "BELUM ADA PERTARUNGAN" : "NONAKTIF"}</button>`;
+    wbRenderMode();
+    status.textContent = res.settings && res.settings.auto_mode === undefined
+      ? "SQL v1_2_1 belum dijalankan di Supabase: jalankan SQL GABUNGAN v1_2_1 dulu."
+      : "Dimuat " + new Date().toLocaleTimeString("id-ID") + ".";
+  } catch (e) {
+    status.textContent = /Bos Dunia belum ada|game_wb/i.test(e.message) ? "Tabel Bos Dunia belum ada: jalankan SQL GABUNGAN v1_2_1 di Supabase. (" + e.message + ")" : e.message;
+  }
+}
+function wbCollect() {
+  const rs = Number(admin$("wbRespawn").value);
+  if (!Number.isInteger(rs) || rs < 0 || rs > 3600) throw new Error("Jeda sebelum bos berikutnya harus 0 sampai 3600 detik.");
+  const cd = Number(admin$("wbCooldown").value);
+  if (!Number.isInteger(cd) || cd < 0 || cd > 3600) throw new Error("Jeda serang ulang harus 0 sampai 3600 detik.");
+  return { enabled: admin$("wbEnabled").checked, auto_mode: admin$("wbAuto").checked, fixed_boss: admin$("wbFixedBoss").value, respawn_seconds: rs, attack_cooldown_seconds: cd, next_boss: admin$("wbNextBoss").value };
+}
+async function wbRun(btn, fn) {
+  const status = admin$("wbStatus"); btn.disabled = true;
+  try { await fn(); await loadWorldBossAdmin(); refreshActivityQuietly && refreshActivityQuietly(); }
+  catch (e) { status.textContent = e.message; }
+  finally { btn.disabled = false; }
+}
+admin$("wbAuto").addEventListener("change", wbRenderMode);
+admin$("wbFixedBoss").addEventListener("change", wbRenderMode);
+admin$("btnWbReload").onclick = () => loadWorldBossAdmin();
+admin$("btnWbSave").onclick = () => wbRun(admin$("btnWbSave"), async () => {
+  const settings = wbCollect(); const reason = requiredReason("wbReason");
+  const mode = settings.auto_mode ? "OTOMATIS (Beholder → Centaur → Alchemist)" : "MANUAL: " + WB_NAMES[settings.fixed_boss];
+  if (!confirm("Simpan Bos Dunia " + (settings.enabled ? "AKTIF" : "NONAKTIF") + ", mode " + mode + "?")) return;
+  await gameAdminRequest("save_world_boss_settings", { settings, reason });
+  admin$("wbStatus").textContent = "Tersimpan. Game membaca nilai baru dalam beberapa detik.";
+});
+admin$("btnWbOpenNow").onclick = () => wbRun(admin$("btnWbOpenNow"), async () => {
+  const reason = requiredReason("wbReason");
+  const boss = admin$("wbOpenBoss").value || undefined;
+  if (!confirm("Mulai Bos Dunia SEKARANG? Pertarungan yang sedang berjalan diakhiri dan HP bos diisi penuh.")) return;
+  await gameAdminRequest("world_boss_open_now", { boss_name: boss, reason });
+});
+
+// ---------------- v1.2.3: kendali HP bos realtime + penyegaran otomatis ----------------
+async function wbHpCommand(btn, mode, value, label) {
+  await wbRun(btn, async () => {
+    const reason = requiredReason("wbReason");
+    if (!confirm(label + "?")) return;
+    await gameAdminRequest("world_boss_set_hp", { mode, value, reason });
+    admin$("wbStatus").textContent = "Diterapkan. Pemain menerima perubahan dalam 1-2 detik.";
+  });
+}
+admin$("btnWbKill").onclick = () => wbHpCommand(admin$("btnWbKill"), "kill", null, "Bunuh bos SEKARANG (HP jadi 0)");
+admin$("btnWbFull").onclick = () => wbHpCommand(admin$("btnWbFull"), "full", null, "Isi HP bos penuh");
+admin$("btnWbSetHp").onclick = () => wbHpCommand(admin$("btnWbSetHp"), "set", Number(admin$("wbSetValue").value), "Set HP bos = " + admin$("wbSetValue").value);
+admin$("btnWbSetPct").onclick = () => wbHpCommand(admin$("btnWbSetPct"), "percent", Number(admin$("wbSetValue").value), "Set HP bos = " + admin$("wbSetValue").value + "% dari total");
+async function wbLiveTick() {
+  const page = document.getElementById("page-wb");
+  if (!page || page.classList.contains("hide") || document.hidden) return;
+  try {
+    const res = await gameAdminRequest("get_world_boss_admin");
+    const act = res.active_match;
+    admin$("wbLiveHp").textContent = act
+      ? "Bertarung: " + (WB_NAMES[act.boss_name] || act.boss_name) + " · HP " + wbNum(act.cur_hp) + " / " + wbNum(act.total_hp)
+      : "Tidak ada pertarungan aktif.";
+  } catch (e) { /* diam: muat ulang manual tetap tersedia */ }
+}
+setInterval(wbLiveTick, 3000);
+
+// ---------------- v1.2.1: Hero Bos (Alchemist, Beholder, Centaur): Darah + Damage + Armor ----------------
+const HERO_ORDER = ["alchemist", "beholder", "centaur"];
+const HERO_NAMES = { alchemist: "Alchemist", beholder: "Beholder", centaur: "Centaur" };
+const HERO_ORIG = { alchemist: { hp: 450000, attack: 20000, armor: 5000 }, beholder: { hp: 300000, attack: 6000, armor: 1200 }, centaur: { hp: 400000, attack: 10000, armor: 1500 } };
+const heroNum = n => Number(n).toLocaleString("id-ID");
+let heroVals = {};   // nama -> { hp, attack, armor } berupa teks ("" = asli)
+let heroShown = "alchemist";
+function heroEnsure(n) { if (!heroVals[n]) heroVals[n] = { hp: "", attack: "", armor: "" }; return heroVals[n]; }
+function heroReadForm() {
+  const v = heroEnsure(heroShown);
+  v.hp = admin$("heroHp").value.trim(); v.attack = admin$("heroAtk").value.trim(); v.armor = admin$("heroArm").value.trim();
+}
+function heroIsCustom(n) {
+  const v = heroEnsure(n), o = HERO_ORIG[n];
+  return (v.hp !== "" && Number(v.hp) !== o.hp) || (v.attack !== "" && Number(v.attack) !== o.attack) || (v.armor !== "" && Number(v.armor) !== o.armor);
+}
+function heroRender() {
+  const n = heroShown, v = heroEnsure(n), o = HERO_ORIG[n];
+  admin$("heroHp").value = v.hp; admin$("heroAtk").value = v.attack; admin$("heroArm").value = v.armor;
+  admin$("heroHp").placeholder = "Asli: " + heroNum(o.hp); admin$("heroAtk").placeholder = "Asli: " + heroNum(o.attack); admin$("heroArm").placeholder = "Asli: " + heroNum(o.armor);
+  admin$("heroHpHint").textContent = "Kosong = asli " + heroNum(o.hp);
+  admin$("heroAtkHint").textContent = "Kosong = asli " + heroNum(o.attack);
+  admin$("heroArmHint").textContent = "Kosong = asli " + heroNum(o.armor);
+  admin$("heroBadge").innerHTML = HERO_NAMES[n] + (heroIsCustom(n) ? ' <b style="color:#d98a00">● DIUBAH</b>' : ' <b style="color:#2e9d5b">● ASLI</b>');
+  admin$("heroSummary").innerHTML = HERO_ORDER.map(k => {
+    const x = heroEnsure(k), q = HERO_ORIG[k];
+    return "<b>" + HERO_NAMES[k] + "</b>" + (heroIsCustom(k) ? " (diubah)" : "") + ": HP " + heroNum(x.hp !== "" ? x.hp : q.hp) + " · Damage " + heroNum(x.attack !== "" ? x.attack : q.attack) + " · Armor " + heroNum(x.armor !== "" ? x.armor : q.armor);
+  }).join("<br>");
+}
+async function loadHeroAdmin() {
+  const msg = admin$("heroMsg"); if (!msg || !creds) return;
+  msg.textContent = "Memuat statistik hero...";
+  try {
+    const res = await gameAdminRequest("get_world_boss_admin");
+    heroVals = {};
+    (Array.isArray(res.boss_stats) ? res.boss_stats : []).forEach(r => {
+      if (!HERO_ORIG[r.boss_name]) return;
+      heroVals[r.boss_name] = {
+        hp: r.hp_custom != null ? String(r.hp_custom) : "",
+        attack: r.attack_custom != null ? String(r.attack_custom) : "",
+        armor: r.armor_custom != null ? String(r.armor_custom) : ""
+      };
+    });
+    heroRender();
+    msg.textContent = "Dimuat " + new Date().toLocaleTimeString("id-ID") + ".";
+  } catch (e) {
+    msg.textContent = /Bos Dunia belum ada|game_wb|attack_custom/i.test(e.message) ? "Jalankan SQL GABUNGAN v1_2_1 di Supabase dulu. (" + e.message + ")" : e.message;
+  }
+}
+function heroCollect() {
+  heroReadForm();
+  return HERO_ORDER.map(n => {
+    const v = heroEnsure(n), out = { boss_name: n };
+    [["hp", "Darah", 1], ["attack", "Damage", 1], ["armor", "Armor", 0]].forEach(([k, label, min]) => {
+      if (v[k] === "") { out[k] = null; return; }
+      const num = Number(v[k]);
+      if (!Number.isInteger(num) || num < min || num > 2000000000) throw new Error(label + " " + HERO_NAMES[n] + " harus bilangan bulat " + min + " sampai 2.000.000.000 (kosongkan untuk nilai asli).");
+      out[k] = num;
+    });
+    return out;
+  });
+}
+admin$("heroSelect").addEventListener("change", () => { heroReadForm(); heroShown = admin$("heroSelect").value; heroRender(); });
+["heroHp", "heroAtk", "heroArm"].forEach(id => admin$(id).addEventListener("change", () => { heroReadForm(); heroRender(); }));
+admin$("btnHeroReset").onclick = () => {
+  heroVals[heroShown] = { hp: "", attack: "", armor: "" }; heroRender();
+  admin$("heroMsg").textContent = HERO_NAMES[heroShown] + " dikembalikan ke asli. Tekan Simpan Hero agar berlaku.";
+};
+admin$("btnHeroReload").onclick = () => loadHeroAdmin();
+admin$("btnHeroSave").onclick = async () => {
+  const btn = admin$("btnHeroSave"), msg = admin$("heroMsg"); btn.disabled = true;
+  try {
+    const reason = requiredReason("heroReason");
+    const stats = heroCollect();
+    const swap = admin$("heroSwapNow") && admin$("heroSwapNow").checked;
+    if (!confirm(swap
+      ? "Simpan statistik 3 hero, lalu GANTI bos sekarang? Bos yang sedang bertarung langsung mati dan diganti " + HERO_NAMES[heroShown] + " dengan statistik baru (HP penuh)."
+      : "Simpan statistik 3 hero (Alchemist, Beholder, Centaur)? Berlaku langsung ke pertarungan yang sedang berjalan.")) return;
+    msg.textContent = "Menyimpan...";
+    await gameAdminRequest("save_world_boss_settings", { settings: swap ? { boss_stats: stats, swap_boss: heroShown } : { boss_stats: stats }, reason });
+    await loadHeroAdmin();
+    msg.textContent = swap
+      ? "Tersimpan. Bos lama langsung mati dan " + HERO_NAMES[heroShown] + " muncul dengan statistik baru (pemain menerima dalam 1-2 detik)."
+      : "Tersimpan dan langsung diterapkan. Game membaca nilai baru dalam beberapa detik.";
+    if (typeof refreshActivityQuietly === "function") refreshActivityQuietly();
+  } catch (e) { msg.textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+v1.4.4 - Tantangan Bos: bos pilihan admin tampil walau belum login (jalur baca publik wb_public), cadangan memakai bos terakhir yang diketahui (bukan Alchemist bawaan). SQL tidak berubah (pakai v1_4_3).

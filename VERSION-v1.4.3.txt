@@ -1,0 +1,1 @@
+v1.4.3 - Saldo (Koin, Kristal, Goblin, Mata Event) mengikuti game; tidak lagi 'kembali' ke angka lama setelah beli: urutan pengamatan (seq) di server, admin selalu pakai saldo game, target hadiah surat dihitung ulang tiap percobaan. SQL: pakai v1_4_3.

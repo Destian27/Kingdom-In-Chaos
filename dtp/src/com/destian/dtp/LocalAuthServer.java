@@ -327,6 +327,30 @@ public final class LocalAuthServer {
     private static long wbHpFloor = -1L;
     private static final Map<String, String> WB_LAST_GOOD = new HashMap<String, String>();
 
+    // v1.4.4: nama bos terakhir yang diketahui (dari server) dipakai bila server tidak terjangkau, bukan "alchemist" bawaan.
+    private static volatile String wbBossName = null;
+    private static final String WB_PREFS = "kic_wb_cache";
+
+    private static String lastBossName() {
+        String v = wbBossName;
+        return v == null || v.isEmpty() ? "alchemist" : v;
+    }
+
+    private void rememberBossName(String name) {
+        if (name == null || !name.matches("[a-z_]{3,32}") || name.equals(wbBossName)) return;
+        wbBossName = name;
+        try { context.getSharedPreferences(WB_PREFS, android.content.Context.MODE_PRIVATE).edit().putString("boss_name", name).apply(); }
+        catch (RuntimeException ignored) { }
+    }
+
+    private void loadBossName() {
+        if (wbBossName != null) return;
+        try {
+            String v = context.getSharedPreferences(WB_PREFS, android.content.Context.MODE_PRIVATE).getString("boss_name", "");
+            if (v != null && v.matches("[a-z_]{3,32}")) wbBossName = v;
+        } catch (RuntimeException ignored) { }
+    }
+
     private static void wbClampHp(JSONObject result) {
         if (result == null) return;
         try {
@@ -364,6 +388,7 @@ public final class LocalAuthServer {
     private String worldBoss(String path, Map<String, String> q) {
         String action = worldBossAction(path);
         if (action == null) return WB_ERROR_BODY;
+        loadBossName();
         JSONObject params = new JSONObject();
         try {
             if ("wb_state".equals(action)) {
@@ -398,6 +423,7 @@ public final class LocalAuthServer {
                 if ("wb_realtime".equals(action) || "wb_state".equals(action)) wbClampHp(result);
                 String goodKey = wbLastGoodKey(action, params);
                 if (goodKey != null) { synchronized (WB_HP_LOCK) { WB_LAST_GOOD.put(goodKey, result.toString()); } }
+                if ("wb_info".equals(action)) rememberBossName(result.optString("boss_name", ""));
                 return result.toString();
             } catch (IOException e) {
                 failure = e;
@@ -465,7 +491,7 @@ public final class LocalAuthServer {
                 out.put("myrank", 0); out.put("myscore", 0);
                 out.put("related_rank_size", 0); out.put("top_rank_size", 0);
             } else { // wb_info
-                out.put("status", 2); out.put("boss_name", "alchemist"); out.put("require_version", 0);
+                out.put("status", 2); out.put("boss_name", lastBossName()); out.put("require_version", 0);
                 out.put("time", 3600); putFallbackBonuses(out);
             }
             return out.toString();
@@ -488,6 +514,8 @@ public final class LocalAuthServer {
         final PlayerBackend backend = new PlayerBackend(context);
         FutureTask<JSONObject> task = new FutureTask<>(new Callable<JSONObject>() {
             @Override public JSONObject call() throws Exception {
+                // v1.4.4: belum masuk -> aksi baca-saja lewat jalur publik, supaya bos pilihan admin tetap tampil.
+                if (isWorldBossReadOnly(action, params) && !backend.hasAccount()) return backend.worldBossPublic(action, params);
                 return backend.worldBoss(action, params);
             }
         });

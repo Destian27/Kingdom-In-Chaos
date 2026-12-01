@@ -37,6 +37,9 @@ final class NativeGameRuntimeSync {
     // detik (reconcileClaimedMail dipanggil tiap 1 dtk). Tiap ulangan = generate + uji crash + tambah di thread GL -> lag.
     private static volatile long gearRetryNotBeforeMs;
     private static final long GEAR_RETRY_COOLDOWN_MS = 5000L;
+    // v1.4.1: native melapor NOTICE_NOT_STORED bila addNotices tidak menyimpan entri (Pesan tetap kosong). Diulang maks. 3x berturut-turut,
+    // setelah itu dianggap ditolak (dilaporkan ke admin) agar tidak berputar selamanya.
+    private static volatile int noticeNotStoredStreak;
     // v1.3.9: laporan pengiriman ke server dibatasi (maks. 1 percobaan / 15 dtk / surat) agar tidak membanjiri saat server belum diperbarui.
     private static final java.util.Map<String, Long> reportAttemptMs = new java.util.HashMap<String, Long>();
     private static volatile String lastToastKey = "";
@@ -45,7 +48,9 @@ final class NativeGameRuntimeSync {
     private static final long WALLET_HEARTBEAT_MS = 10000L;
     private static volatile boolean walletSentOnce;
     private static volatile long walletSentAtMs;
-    private static volatile int walletSentCoins, walletSentDm, walletSentGoblin, walletSentLife;
+    private static volatile int walletSentCoins, walletSentDm, walletSentGoblin, walletSentLife, walletSentEyes;
+    // v1.4.3: nomor urut pengamatan saldo (diambil saat saldo DIBACA, naik terus, tahan restart) agar server bisa membuang laporan basi.
+    private static long walletSeq;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private NativeGameRuntimeSync() { }
@@ -68,18 +73,25 @@ final class NativeGameRuntimeSync {
                         return;
                     }
                     final int wCoins = wallet.get("coins"), wDm = wallet.get("dm"),
-                            wGoblin = wallet.get("goblin"), wLife = wallet.get("life");
+                            wGoblin = wallet.get("goblin"), wLife = wallet.get("life"),
+                            wEyes = wallet.containsKey("eyes") ? wallet.get("eyes") : 0;
                     final boolean unchanged = walletSentOnce && wCoins == walletSentCoins && wDm == walletSentDm
-                            && wGoblin == walletSentGoblin && wLife == walletSentLife;
+                            && wGoblin == walletSentGoblin && wLife == walletSentLife && wEyes == walletSentEyes;
                     if (unchanged && android.os.SystemClock.elapsedRealtime() - walletSentAtMs < WALLET_HEARTBEAT_MS) {
                         googleWalletSyncRunning = false;
                         return;
                     }
+                    final long seq;
+                    synchronized (NativeGameRuntimeSync.class) {
+                        walletSeq = Math.max(walletSeq + 1L, System.currentTimeMillis());
+                        seq = walletSeq;
+                    }
                     Thread upload = new Thread(new Runnable() {
                         @Override public void run() {
                             try {
-                                backend.syncNativeWallet(wCoins, wDm, wGoblin, wLife);
+                                backend.syncNativeWallet(wCoins, wDm, wGoblin, wLife, wEyes, seq);
                                 walletSentCoins = wCoins; walletSentDm = wDm; walletSentGoblin = wGoblin; walletSentLife = wLife;
+                                walletSentEyes = wEyes;
                                 walletSentAtMs = android.os.SystemClock.elapsedRealtime();
                                 walletSentOnce = true;
                             } catch (Exception error) {
@@ -175,26 +187,38 @@ final class NativeGameRuntimeSync {
         final String safeCode = code == null ? "" : code;
         final String state = status + "|" + safeCode + "|" + done + "/" + total;
         if (state.equals(prefs.getString(stateKey, ""))) return;
-        long now = android.os.SystemClock.elapsedRealtime();
-        synchronized (reportAttemptMs) {
-            Long last = reportAttemptMs.get(id);
-            if (last != null && now - last < 15000L) return;
-            reportAttemptMs.put(id, now);
+        // v1.4.1: status AKHIR (delivered / item_rejected) tidak boleh kena jeda 15 dtk. Dulu laporan "deferred" lalu "delivered" dalam
+        // <15 dtk membuat laporan akhir terbuang (jurnal surat sudah dihapus sehingga tidak diulang) dan admin terus melihat "Tertunda".
+        final boolean finalState = "delivered".equals(status) || "item_rejected".equals(status);
+        if (!finalState) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            synchronized (reportAttemptMs) {
+                Long last = reportAttemptMs.get(id);
+                if (last != null && now - last < 15000L) return;
+                reportAttemptMs.put(id, now);
+            }
         }
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
-                try {
-                    JSONObject body = new JSONObject();
-                    body.put("mail_id", id);
-                    body.put("status", status);
-                    body.put("code", safeCode);
-                    body.put("done", done);
-                    body.put("total", total);
-                    body.put("apk", apkVersion(app));
-                    new PlayerBackend(app).reportMailDelivery(body);
-                    prefs.edit().putString(stateKey, state).apply();
-                } catch (Exception error) {
-                    Log.w(TAG, "Laporan pengiriman surat tertunda: " + error.getMessage());
+                // Status akhir dicoba sampai 4x (jeda 0/2/5/10 dtk) karena tidak ada siklus lain yang mengulangnya.
+                final int attempts = finalState ? 4 : 1;
+                final long[] waits = {0L, 2000L, 5000L, 10000L};
+                for (int attempt = 0; attempt < attempts; attempt++) {
+                    try {
+                        if (waits[attempt] > 0L) Thread.sleep(waits[attempt]);
+                        JSONObject body = new JSONObject();
+                        body.put("mail_id", id);
+                        body.put("status", status);
+                        body.put("code", safeCode);
+                        body.put("done", done);
+                        body.put("total", total);
+                        body.put("apk", apkVersion(app));
+                        new PlayerBackend(app).reportMailDelivery(body);
+                        prefs.edit().putString(stateKey, state).apply();
+                        return;
+                    } catch (Exception error) {
+                        Log.w(TAG, "Laporan pengiriman surat tertunda: " + error.getMessage());
+                    }
                 }
             }
         }, "KIC-Mail-Report");
@@ -414,29 +438,31 @@ final class NativeGameRuntimeSync {
                                     || record.optInt("event_eyes", 0) > 0);
                             if (!walletNeeded) {
                                 // tidak ada yang perlu dikreditkan ke saldo
-                            } else if (record.has("target_coins")) {
-                                targetCoins = record.getInt("target_coins");
-                                targetCrystals = record.getInt("target_crystals");
-                                targetGoblin = record.getInt("target_goblin");
-                                targetLife = record.getInt("target_life");
-                                targetEyes = record.optInt("target_eyes", 0);
                             } else {
+                                // v1.4.3: target dihitung ULANG dari saldo SAAT INI di setiap percobaan (bukan memakai angka lama yang
+                                // tersimpan). Dulu percobaan ulang menulis target basi sehingga pembelian di antaranya "kembali".
+                                // Mata uang yang jelas sudah masuk (saldo == target lama dan target lama != saldo awal) tidak ditambah lagi.
                                 String wallet = NativeGameRuntimeBridge.getWallet();
                                 Map<String, Integer> current = parseWallet(wallet);
                                 if (current == null) {
                                     prefs.edit().putString("native_mail_last_result", wallet).apply();
                                     break;
                                 }
-                                targetCoins = safeAdd(current.get("coins"), record.optInt("coins", 0));
-                                targetCrystals = safeAdd(current.get("dm"), record.optInt("crystals", 0));
-                                targetGoblin = safeAdd(current.get("goblin"), record.optInt("goblin_coins", 0));
-                                targetLife = Math.min(current.get("life_max"), safeAdd(current.get("life"), record.optInt("meat", 0)));
-                                record.put("target_coins", targetCoins);
-                                record.put("target_crystals", targetCrystals);
-                                record.put("target_goblin", targetGoblin);
-                                record.put("target_life", targetLife);
-                                targetEyes = safeAdd(current.containsKey("eyes") ? current.get("eyes") : 0, record.optInt("event_eyes", 0));
-                                record.put("target_eyes", targetEyes);
+                                final boolean had = record.has("target_coins");
+                                final int curEyes = current.containsKey("eyes") ? current.get("eyes") : 0;
+                                int[] c = rebaseTarget(current.get("coins"), record.optInt("coins", 0), had, record, "coins", "target_coins");
+                                int[] d = rebaseTarget(current.get("dm"), record.optInt("crystals", 0), had, record, "dm", "target_crystals");
+                                int[] g = rebaseTarget(current.get("goblin"), record.optInt("goblin_coins", 0), had, record, "goblin", "target_goblin");
+                                int[] l = rebaseTarget(current.get("life"), record.optInt("meat", 0), had, record, "life", "target_life");
+                                int[] e = rebaseTarget(curEyes, record.optInt("event_eyes", 0), had, record, "eyes", "target_eyes");
+                                targetCoins = c[0]; targetCrystals = d[0]; targetGoblin = g[0];
+                                targetLife = Math.min(current.get("life_max"), l[0]);
+                                targetEyes = e[0];
+                                record.put("base_coins", c[1]); record.put("target_coins", targetCoins);
+                                record.put("base_dm", d[1]); record.put("target_crystals", targetCrystals);
+                                record.put("base_goblin", g[1]); record.put("target_goblin", targetGoblin);
+                                record.put("base_life", l[1]); record.put("target_life", targetLife);
+                                record.put("base_eyes", e[1]); record.put("target_eyes", targetEyes);
                                 // Persist the exact target before touching libgame.so.
                                 if (!prefs.edit().putString(key, record.toString()).commit()) {
                                     prefs.edit().putString("native_mail_last_result", "MAIL_JOURNAL_WRITE_FAILED").apply();
@@ -497,15 +523,19 @@ final class NativeGameRuntimeSync {
                                         // GEAR_INVALID / GEAR_GENERATE_FAULTED / UNSUPPORTED_RANGE: tidak bisa diperbaiki dengan mengulang;
                                         // lewati unit ini agar tidak berputar tiap detik (item kosong tidak pernah dimasukkan ke tas).
                                         if (gr != null && (gr.startsWith("GEAR_INVALID") || gr.startsWith("GEAR_GENERATE_FAULTED")
-                                                || gr.startsWith("UNSUPPORTED_RANGE"))) {
+                                                || gr.startsWith("UNSUPPORTED_RANGE")
+                                                || (gr.startsWith("NOTICE_NOT_STORED") && ++noticeNotStoredStreak >= 3))) {
+                                            noticeNotStoredStreak = 0;
                                             Log.w(TAG, "Item peralatan dilewati (tidak valid): " + gr);
                                             toast(activity, "Item #" + g.optInt("index") + " ditolak: " + gr);
                                             reportDelivery(reportCtx, reportMailId, "item_rejected", "#" + g.optInt("index") + " " + gr, done, totalUnits);
+                                            record.put("gear_rejected", record.optInt("gear_rejected", 0) + 1);   // v1.4.1: jangan dilaporkan "delivered" untuk unit yang ditolak
                                             record.put("gear_done", ++done);
                                             prefs.edit().putString(key, record.toString()).commit();
                                             continue;
                                         }
                                         if (gr != null && gr.startsWith("OK|")) {
+                                            noticeNotStoredStreak = 0;
                                             record.put("gear_done", ++done);
                                             prefs.edit().putString(key, record.toString()).commit();
                                         } else {
@@ -526,7 +556,17 @@ final class NativeGameRuntimeSync {
                                     int unitsTotal = 0;
                                     org.json.JSONArray gDone = record.optJSONArray("gear");
                                     for (int ti = 0; gDone != null && ti < gDone.length(); ti++) unitsTotal += gDone.getJSONObject(ti).optInt("count", 0);
-                                    if (unitsTotal > 0) {
+                                    final int rejectedUnits = record.optInt("gear_rejected", 0);   // v1.4.1
+                                    if (unitsTotal > 0 && rejectedUnits > 0) {
+                                        // Sebagian/semua item ditolak game: laporkan jujur (admin melihat "Item ditolak"), jangan klaim semua masuk Pesan.
+                                        reportDelivery(activity.getApplicationContext(), id, "item_rejected",
+                                                "ditolak " + rejectedUnits + " dari " + unitsTotal + "; " + prefs.getString("native_mail_last_result", ""),
+                                                unitsTotal - rejectedUnits, unitsTotal);
+                                        if (unitsTotal - rejectedUnits > 0) {
+                                            toastOnce(activity, "partial:" + id, (unitsTotal - rejectedUnits) + " item masuk Pesan, " + rejectedUnits
+                                                    + " ditolak game. Tutup lalu buka lagi panel Pesan untuk Klaim.");
+                                        }
+                                    } else if (unitsTotal > 0) {
                                         reportDelivery(activity.getApplicationContext(), id, "delivered", prefs.getString("native_mail_last_result", ""), unitsTotal, unitsTotal);
                                         toastOnce(activity, "delivered:" + id, "Hadiah item masuk Pesan. Tutup lalu buka lagi panel Pesan untuk Klaim.");
                                     }
@@ -580,6 +620,23 @@ final class NativeGameRuntimeSync {
                     || !result.containsKey("life") || !result.containsKey("life_max")) return null;
             return result;
         } catch (Exception ignored) { return null; }
+    }
+
+    /**
+     * v1.4.3: hitung target saldo untuk satu mata uang. Hasil {target, saldoAwal}.
+     * - belum pernah dihitung            -> target = saldo sekarang + hadiah, saldoAwal = saldo sekarang
+     * - target lama ada dan saldo sekarang == target lama (dan target lama != saldoAwal lama) -> sudah masuk: target = saldo sekarang
+     * - selain itu (belum masuk / saldo berubah karena pembelian) -> target = saldo sekarang + hadiah (BUKAN target lama yang basi)
+     */
+    private static int[] rebaseTarget(int current, int delta, boolean had, JSONObject record, String baseKey, String targetKey) {
+        if (had) {
+            int oldBase = record.optInt("base_" + baseKey, -1);
+            int oldTarget = record.optInt(targetKey, -1);
+            if (oldBase >= 0 && oldTarget >= 0 && oldTarget != oldBase && current == oldTarget) {
+                return new int[] { current, oldBase };
+            }
+        }
+        return new int[] { safeAdd(current, delta), current };
     }
 
     private static int safeAdd(int value, int delta) {

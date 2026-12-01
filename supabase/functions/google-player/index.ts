@@ -1,3 +1,4 @@
+// v1.4.1: report_mail_delivery kini menyiarkan resource "mail_delivery" ke admin (Riwayat Surat berubah otomatis). Tanpa perubahan SQL.
 // v1.3.9: aksi BARU report_mail_delivery (APK melaporkan nasib item surat di panel Pesan game; dibaca admin di Riwayat Surat). Tanpa perubahan SQL.
 // v1.3.8: tidak ada perubahan logika. Surat berisi item peralatan tetap diklaim server otomatis (atomik, sekali); APK 1.3.8 menaruh item di panel Pesan game dan pemain menekan Klaim sendiri (tidak langsung ke tas).
 // v1.3.1: tidak ada perubahan logika (hanya nomor versi cek kesehatan; selaras dengan game-admin v1.3.1 dan SQL GABUNGAN v1_3_1).
@@ -123,6 +124,13 @@ async function reportMailDelivery(identity: Identity, body: Record<string, unkno
     },
   });
   if (error) throw new Error("Gagal mencatat laporan pengiriman: " + error.message);
+  // v1.4.1: siarkan ke dashboard admin supaya kolom Status Riwayat Surat berubah sendiri ("✓ Masuk Pesan game") tanpa Muat ulang.
+  // Gagal siaran tidak membatalkan laporan (admin tetap bisa menekan Muat ulang Surat).
+  try {
+    await broadcastToAdmin("google_player_changed", {
+      player_uuid: player.player_uuid, resource: "mail_delivery", mail_id: mailId, status, updated_at: new Date().toISOString(),
+    });
+  } catch (e) { console.warn("Siaran status surat gagal:", (e as Error).message); }
   return { logged: true };
 }
 
