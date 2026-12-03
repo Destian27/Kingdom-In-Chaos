@@ -40,8 +40,40 @@ final class CrashUploader {
         if (!backend.hasAccount()) return;
         String report = CrashReporter.peekReport(app);
         if (report == null) return;
-        backend.reportClientError("crash", summarize(report), report, "force_close", versionName(app));
+        // v1.4.7: penanda sesi bertahan saat game hanya di-pause, jadi proses yang dimatikan Android/MIUI di latar belakang (atau digeser
+        // dari Recent) dulu dicatat sebagai "Game Crash/force_close". Bila tidak ada exception Java, jejak terakhir = "game paused", dan
+        // Android tidak menyebut CRASH/ANR, laporan dikirim sebagai catatan biasa (kategori error, aksi background_kill).
+        if (isBackgroundKill(report)) {
+            backend.reportClientError("error", "Proses game dihentikan saat di latar belakang (bukan crash: tidak ada exception, jejak terakhir game paused)",
+                    report, "background_kill", versionName(app));
+        } else {
+            backend.reportClientError("crash", summarize(report), report, "force_close", versionName(app));
+        }
         CrashReporter.deleteReport(app);
+    }
+
+    /** v1.4.7: true bila laporan tampak seperti proses yang dimatikan saat game di-pause (bukan crash). Ragu = false (tetap dianggap crash). */
+    static boolean isBackgroundKill(String report) {
+        try {
+            if (report == null) return false;
+            if (report.contains("JAVA UNCAUGHT EXCEPTION") || report.contains("== JAVA CRASH: EXCEPTION DAN STACK TRACE ==")) return false;
+            if (report.contains("CRASH_NATIVE") || report.contains("CRASH_JAVA") || report.contains("alasan=ANR")
+                    || report.contains("INITIALIZATION_FAILURE")) return false;
+            if (report.contains("SIGSEGV") || report.contains("Fatal signal") || report.contains("AndroidRuntime: FATAL")) return false;
+            String head = "== JEJAK SESI SEBELUMNYA ==";
+            int at = report.indexOf(head);
+            if (at < 0) return false;
+            int from = at + head.length();
+            int to = report.indexOf("\n== ", from);
+            String trace = to < 0 ? report.substring(from) : report.substring(from, to);
+            String last = "";
+            for (String line : trace.split("\n")) {
+                if (line.trim().length() > 0) last = line.trim();
+            }
+            return last.contains("game paused");
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /** Satu baris ringkasan: nama exception Java bila ada, bila tidak "Game keluar sendiri". */

@@ -85,7 +85,8 @@ def test_java_laporan_diterima_dan_cadangan():
 def test_admin_menampilkan_cadangan_tas():
     for f in ("admin.html", "kingdom-in-chaos-dtp-admin-v1_4_6.html"):
         assert "TAS_CADANGAN" in rd(f)
-    assert rd("admin.html") == rd("kingdom-in-chaos-dtp-admin-v1_4_6.html")
+    # v1.4.7: admin.html kini = v1_4_7 (arsip v1_4_6 tetap memuat label TAS_CADANGAN dan tidak berubah).
+    assert rd("admin.html") == rd("kingdom-in-chaos-dtp-admin-v1_4_7.html")
     # arsip v1_4_5 tidak boleh berubah
     assert "TAS_CADANGAN" not in rd("kingdom-in-chaos-dtp-admin-v1_4_5.html")
 
@@ -105,4 +106,4 @@ def test_logika_baca_balik_di_host():
 
 def test_versi_146():
     yml = rd("kingdom-in-chaos-decompiled/apktool.yml")
-    assert "versionName: 1.4.6" in yml and "versionCode: 146" in yml
+    assert ("versionName: 1.4.6" in yml and "versionCode: 146" in yml) or ("versionName: 1.4.7" in yml and "versionCode: 147" in yml)

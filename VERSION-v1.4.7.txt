@@ -1,0 +1,1 @@
+v1.4.7 - Surat item: SEMUA alasan tertunda dilaporkan ke admin (jeda laporan 15->3 dtk, game dijeda, GL belum siap, try=n/6), pemanasan uji perisai lebih cepat (jeda 1,5 dtk), satu surat macet tidak lagi memblokir surat lain, proses yang dimatikan di latar belakang tidak lagi dicatat sebagai Game Crash. SQL/TS tidak berubah (v1_4_3 / v1_4_5). Admin v1_4_7.

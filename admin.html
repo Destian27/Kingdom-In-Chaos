@@ -1258,6 +1258,9 @@ function mailDeliveryHtml(m) {
   const apk = d.apk ? ` · APK ${escapeHtml(d.apk)}` : "";
   const when = d.reported_at ? `<br><span class="mini">${escapeHtml(formatDate(d.reported_at))}</span>` : "";
   const code = d.code ? `<br><span class="mini">${escapeHtml(d.code)}</span>` : "";
+  // v1.4.7: alasan tertunda yang kini dilaporkan APK diberi penjelasan singkat.
+  if (d.status === "deferred" && /^GAME_PAUSED/.test(String(d.code || ""))) return `<br><b>⏸ Menunggu game dibuka lagi</b>${n}${apk}${code}${when}<br><span class="mini">Game dijeda/ditutup sebelum item masuk. Buka game dan biarkan di layar depan.</span>`;
+  if (d.status === "deferred" && /probe_control_pending/.test(String(d.code || ""))) return `<br><b>… Game masih memanaskan uji keamanan item</b>${n}${apk}${code}${when}<br><span class="mini">Biarkan game terbuka beberapa detik; item dicoba otomatis.</span>`;
   // v1.4.6: bila Pesan terbukti menolak item, APK memasukkannya langsung ke tas dan memberi kode "TAS_CADANGAN=n/N".
   if (d.status === "delivered" && /TAS_CADANGAN/.test(String(d.code || ""))) return `<br><b>✓ Masuk TAS Perlengkapan (cadangan; panel Pesan menolak)</b>${n}${apk}${code}${when}`;
   if (d.status === "delivered") return `<br><b>✓ Masuk Pesan game</b>${n}${apk}${code}${when}`;

@@ -18,7 +18,8 @@ def test_native_pesan_memakai_uji_crash():
     body = N.split("void addGearNoticeBody(void* arg) {")[1].split("\n}\n")[0]
     assert "gearLooksUsable" in body and "gotIndex != job->index" in body
     fn = N.split("Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative")[1]
-    assert "probe_control_pending" in fn and "checkProbe" in fn
+    # v1.4.7: alasan memuat try=n/6 lewat pembantu probePendingResult.
+    assert "probePendingResult" in fn and "checkProbe" in fn
 
 
 def test_versi_138():

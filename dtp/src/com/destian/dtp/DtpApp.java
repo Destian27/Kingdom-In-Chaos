@@ -550,6 +550,8 @@ public class DtpApp extends Application implements Application.ActivityLifecycle
             // backgrounded is still diagnosed on the next launch.
             CrashReporter.mark(this, "game paused; changingConfigurations="
                     + a.isChangingConfigurations());
+            // v1.4.7: surat ber-item yang belum selesai dilaporkan ke admin sebagai "menunggu game dibuka lagi".
+            if (!a.isChangingConfigurations()) NativeGameRuntimeSync.reportPausedPending(this);
         }
         if (a == foregroundActivity) foregroundActivity = null;
         if (a == game) {

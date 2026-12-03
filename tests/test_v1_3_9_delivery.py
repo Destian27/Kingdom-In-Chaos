@@ -16,7 +16,7 @@ def test_apk_melapor_status():
     assert 'requestSavedAccount("report_mail_delivery"' in B
     for status in ('"delivered"', '"item_rejected"', '"deferred"'):
         assert status in S
-    assert "15000L" in S  # jeda laporan per surat
+    assert "REPORT_MIN_GAP_MS = 3000L" in S  # jeda laporan per surat (v1.4.7: 15 dtk -> 3 dtk)
 
 
 def test_semua_alasan_tertunda_terlihat():

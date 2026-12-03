@@ -37,6 +37,11 @@ final class NativeGameRuntimeSync {
     // detik (reconcileClaimedMail dipanggil tiap 1 dtk). Tiap ulangan = generate + uji crash + tambah di thread GL -> lag.
     private static volatile long gearRetryNotBeforeMs;
     private static final long GEAR_RETRY_COOLDOWN_MS = 5000L;
+    // v1.4.7: pemanasan uji kontrol perisai (hingga 6 percobaan) dulu butuh 6 x 5 dtk = 30 dtk game di layar depan sebelum item
+    // pertama sempat dicoba. Percobaan itu hanya dihitung bila data game sudah ada dan dilindungi runGuarded, jadi jedanya dipendekkan.
+    private static final long PROBE_PENDING_COOLDOWN_MS = 1500L;
+    // v1.4.7: jeda minimum antar laporan 'tertunda' berbeda untuk satu surat (dulu 15 dtk sehingga alasan sebenarnya tidak sempat terkirim).
+    private static final long REPORT_MIN_GAP_MS = 3000L;
     // v1.4.1: native melapor NOTICE_NOT_STORED bila addNotices tidak menyimpan entri (Pesan tetap kosong). Diulang maks. 3x berturut-turut,
     // setelah itu dianggap ditolak (dilaporkan ke admin) agar tidak berputar selamanya.
     private static volatile int noticeNotStoredStreak;
@@ -197,7 +202,7 @@ final class NativeGameRuntimeSync {
             long now = android.os.SystemClock.elapsedRealtime();
             synchronized (reportAttemptMs) {
                 Long last = reportAttemptMs.get(id);
-                if (last != null && now - last < 15000L) return;
+                if (last != null && now - last < REPORT_MIN_GAP_MS) return;
                 reportAttemptMs.put(id, now);
             }
         }
@@ -646,7 +651,9 @@ final class NativeGameRuntimeSync {
                                             // v1.3.9: SEMUA alasan tertunda kini terlihat (dulu GAME_STATE_NOT_READY dst. diam sehingga Pesan tampak kosong tanpa sebab).
                                             toastOnce(activity, String.valueOf(gr), "Item #" + g.optInt("index") + " belum masuk Pesan: " + gr);
                                             reportDelivery(reportCtx, reportMailId, "deferred", "#" + g.optInt("index") + " " + gr, done, totalUnits);
-                                            gearRetryNotBeforeMs = android.os.SystemClock.elapsedRealtime() + GEAR_RETRY_COOLDOWN_MS;   // v1.3.6
+                                            gearRetryNotBeforeMs = android.os.SystemClock.elapsedRealtime()
+                                                + ((gr != null && gr.startsWith("GAME_STATE_NOT_READY|probe_control_pending"))
+                                                    ? PROBE_PENDING_COOLDOWN_MS : GEAR_RETRY_COOLDOWN_MS);   // v1.3.6 / v1.4.7
                                             result = "GEAR_DEFERRED|" + gr; stop = true; break;
                                         }
                                     }
@@ -689,7 +696,16 @@ final class NativeGameRuntimeSync {
                                 Log.i(TAG, "Claimed mail rewards applied to native wallet: " + id + " " + result);
                             } else {
                                 Log.w(TAG, "Mail reward native sync deferred: " + result);
-                                break;
+                                // v1.4.7: alasan tertunda yang belum dilaporkan di titik kegagalannya (mis. saldo/hapus tas) kini ikut ke admin.
+                                // GEAR_DEFERRED/LEVEL_DEFERRED sudah dilaporkan lebih rinci di tempatnya; 'cooldown' tidak dilaporkan (hanya jeda).
+                                if (result != null && !result.startsWith("GEAR_DEFERRED") && !result.startsWith("LEVEL_DEFERRED")) {
+                                    reportPendingState(activity.getApplicationContext(), record, result);
+                                }
+                                // v1.4.7: dulu 'break' menghentikan SEMUA surat di belakang satu surat yang tertunda. Kini lanjut ke surat berikutnya,
+                                // kecuali surat ini membawa perintah urutan (hapus tas / ubah level) yang harus selesai lebih dulu.
+                                if (record.optBoolean("clear_gear", false) && !record.optBoolean("clear_done", false)) break;
+                                if (record.optInt("set_level", 0) > 0 && !record.optBoolean("level_done", false)) break;
+                                continue;
                             }
                         } catch (Exception error) {
                             prefs.edit().putString("native_mail_last_result", "MAIL_REWARD_ERROR:" + error.getMessage()).apply();
@@ -756,10 +772,61 @@ final class NativeGameRuntimeSync {
         return (int) Math.min(Integer.MAX_VALUE, total);
     }
 
+    /** v1.4.7: jumlah unit item (gear) pada satu catatan surat. */
+    private static int gearUnits(JSONObject record) {
+        int total = 0;
+        org.json.JSONArray gear = record == null ? null : record.optJSONArray("gear");
+        for (int i = 0; gear != null && i < gear.length(); i++) {
+            JSONObject g = gear.optJSONObject(i);
+            if (g != null) total += g.optInt("count", 0);
+        }
+        return total;
+    }
+
+    /** v1.4.7: laporkan alasan tertunda untuk satu surat ber-item (tidak melapor bila surat tanpa item / sudah selesai). */
+    private static void reportPendingState(Context app, JSONObject record, String reason) {
+        try {
+            if (app == null || record == null || reason == null || reason.length() == 0) return;
+            int total = gearUnits(record);
+            if (total <= 0) return;
+            int done = Math.min(total, record.optInt("gear_done", 0));
+            if (done >= total) return;
+            reportDelivery(app, record.optString("mail_id", ""), "deferred", reason, done, total);
+        } catch (Throwable ignored) { }
+    }
+
+    /**
+     * v1.4.7: game di-pause / ditutup saat masih ada surat ber-item belum selesai. Siklus 1 detik berhenti selama game tidak di layar depan,
+     * jadi admin perlu tahu bahwa surat menunggu game dibuka lagi (dulu terlihat macet tanpa sebab).
+     */
+    static void reportPausedPending(Context context) {
+        try {
+            if (context == null) return;
+            Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+            SharedPreferences prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            for (String key : pendingMailKeys(prefs)) {
+                String raw = prefs.getString(key, null);
+                if (raw == null) continue;
+                reportPendingState(app, new JSONObject(raw), "GAME_PAUSED|game dijeda/ditutup sebelum item masuk; menunggu game dibuka lagi");
+            }
+        } catch (Throwable ignored) { }
+    }
+
     private static void retryPending(final Activity activity, int retry, String reason) {
         if (activity == null || activity.isFinishing()) return;
         activity.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putString("native_mail_last_result", reason).apply();
+        // v1.4.7: hanya alasan 'game belum punya permukaan GL / antrean GL gagal' yang dilaporkan di sini. MAIL_REWARDS_PENDING sengaja
+        // tidak dilaporkan karena akan menimpa kode alasan yang lebih rinci dari langkah native.
+        if (reason != null && (reason.startsWith("GL_SURFACE_NOT_READY") || reason.startsWith("GL_QUEUE_FAILED"))) {
+            try {
+                SharedPreferences rp = activity.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                for (String rk : pendingMailKeys(rp)) {
+                    String rraw = rp.getString(rk, null);
+                    if (rraw != null) reportPendingState(activity.getApplicationContext(), new JSONObject(rraw), reason);
+                }
+            } catch (Throwable ignored) { }
+        }
         if (retry >= MAX_RETRIES) return;
         MAIN.postDelayed(new Runnable() {
             @Override public void run() { attemptPendingMailRewards(activity, retry + 1); }

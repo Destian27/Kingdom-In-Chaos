@@ -1099,6 +1099,13 @@ bool hookMatches(void* fn, const uint16_t* expected) {
 
 bool gearProbeReliable() { return g_probeReliable != 0; }
 
+// v1.4.7: alasan 'uji kontrol belum selesai' kini memuat jumlah percobaan (try=n/6) supaya admin melihat kemajuan pemanasan.
+jstring probePendingResult(JNIEnv* env) {
+    char text[96];
+    snprintf(text, sizeof(text), "GAME_STATE_NOT_READY|probe_control_pending;try=%d/6", static_cast<int>(g_shieldTried));
+    return result(env, text);
+}
+
 // Aman dipanggil berulang (GL thread). true = probe andal. Hook dipasang sekali.
 bool ensureGearShield(void* game) {
     if (g_probeReliable && g_shieldHooked == 3) return true;
@@ -1232,7 +1239,7 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNative(
     // sebagai GEAR_INVALID karena penilaian itu membuat unit hadiah dianggap selesai dan hilang. Setelah 6 kali gagal,
     // probe dianggap tidak andal di perangkat ini: item tetap dimasukkan (hanya diperiksa indeksnya) tanpa uji crash.
     const bool probeUnavailable = !gearProbeReliable() && g_shieldTried >= 6;
-    if (!gearProbeReliable() && !probeUnavailable) return result(env, "GAME_STATE_NOT_READY|probe_control_pending");
+    if (!gearProbeReliable() && !probeUnavailable) return probePendingResult(env);
 
     // v1.3.5: coba isNew=true (normal), lalu isNew=false. Item hanya dipakai bila lolos uji crash.
     bool usable = false;
@@ -1331,7 +1338,7 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_purgeInvalidBagGearNative(JNIEnv* e
     job.udm = getUdm();
     if (!job.udm) return result(env, "GAME_STATE_NOT_READY|udm_null");
     // Perisai + uji kontrol. Tanpa probe yang andal, TIDAK ADA item yang boleh dihapus.
-    if (!ensureGearShield(game)) return result(env, gearProbeReliable() ? "GAME_STATE_NOT_READY|shield" : "GAME_STATE_NOT_READY|probe_control_pending");
+    if (!ensureGearShield(game)) return gearProbeReliable() ? result(env, "GAME_STATE_NOT_READY|shield") : probePendingResult(env);
     job.getBag = rawBagGetter(game);   // pembaca ASLI (tanpa saringan) supaya item rusak terlihat
     if (!job.getBag) return result(env, "GAME_SYMBOL_MISSING|purge_bag_unavailable");
     loadGearProbe(game, &job.probe);
@@ -1658,7 +1665,7 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative(
     loadGearProbe(game, &job.probe);
     ensureGearShield(game);
     const bool probeUnavailable = !gearProbeReliable() && g_shieldTried >= 6;
-    if (!gearProbeReliable() && !probeUnavailable) return result(env, "GAME_STATE_NOT_READY|probe_control_pending");
+    if (!gearProbeReliable() && !probeUnavailable) return probePendingResult(env);
     job.checkProbe = !probeUnavailable;
     if (!runGuarded(addGearNoticeBody, &job)) {
         // Sebelum item sempat di-generate = index tidak ada di data game; sesudahnya = gagal menulis entri Pesan.
