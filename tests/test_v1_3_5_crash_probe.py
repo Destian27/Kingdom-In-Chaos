@@ -12,7 +12,10 @@ def test_surat_chip_removed():
 def test_gear_goes_to_pesan_panel():
     s = (J / "NativeGameRuntimeSync.java").read_text(encoding="utf8")
     assert "NativeGameRuntimeBridge.addGearNotice(" in s
-    assert "NativeGameRuntimeBridge.addGear(" not in s
+    # v1.4.6: Pesan tetap jalur UTAMA; addGear (tas) hanya cadangan satu-satunya, dijaga NOTICE_NOT_STORED.
+    assert s.count("NativeGameRuntimeBridge.addGear(") == 1
+    assert s.index("NativeGameRuntimeBridge.addGearNotice(") < s.index("NativeGameRuntimeBridge.addGear(")
+    assert "NOTICE_NOT_STORED" in s[s.index("NativeGameRuntimeBridge.addGearNotice("):s.index("NativeGameRuntimeBridge.addGear(")]
     assert "purgeInvalidBag" in s
 
 def test_native_verifies_and_purges():

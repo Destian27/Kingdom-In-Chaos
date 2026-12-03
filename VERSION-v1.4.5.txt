@@ -1,0 +1,1 @@
+v1.4.5 - Edit Level Pemain: admin mengisi Level (1-90) lalu menekan Simpan Sekarang; level SEMUA hero yang sudah dimiliki pemain berubah dan Damage/Darah/Armor ikut berubah. Perintah dikirim sebagai surat otomatis (set_level), dijalankan APK 1.4.5. SQL tidak berubah (pakai v1_4_3).

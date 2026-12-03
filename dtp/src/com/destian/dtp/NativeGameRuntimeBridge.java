@@ -138,6 +138,19 @@ public final class NativeGameRuntimeBridge {
         }
     }
 
+    /**
+     * v1.4.5: atur level SEMUA hero yang sudah dimiliki pemain (perintah admin "Edit Level"). Thread GL.
+     * level = angka yang tampil di layar (1..90). "OK|heroes=N;level=L;verified=N;faulted=0" bila berhasil dan terbaca ulang.
+     */
+    public static String setAllHeroLevel(int level) {
+        if (!ensureLoaded()) return "BRIDGE_NOT_LOADED|" + loadFailure;
+        try {
+            return setAllHeroLevelNative(level);
+        } catch (Throwable error) {
+            return "BRIDGE_CALL_FAILED|" + error.getClass().getSimpleName() + ": " + String.valueOf(error.getMessage());
+        }
+    }
+
     /** v1.3.4: buang item KOSONG/rusak dari tas (penyebab crash Perlengkapan). Thread GL. "OK|scanned=N;removed=M;...". */
     public static String purgeInvalidBagGear() {
         if (!ensureLoaded()) return "BRIDGE_NOT_LOADED|" + loadFailure;
@@ -253,6 +266,7 @@ public final class NativeGameRuntimeBridge {
     private static native String addGearNative(int index, int quality);
     private static native String clearBagGearNative();
     private static native String purgeInvalidBagGearNative();
+    private static native String setAllHeroLevelNative(int level);
     private static native String addNoticeNative(String spec);
     private static native String addGearNoticeNative(int index, int quality);
     private static native String applyWalletTargetsNative(int coins, int crystals, int goblinCoins, int life, int eventEyes);

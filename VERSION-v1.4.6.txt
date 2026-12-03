@@ -1,0 +1,1 @@
+v1.4.6 - Item Surat (Cincin/Kalung/Jubah Universal) 100% masuk: isi panel Pesan dibaca-balik dengan pickAllNotices; bila Pesan terbukti menolak, item masuk TAS sebagai cadangan; APK melapor 'surat diterima' ke admin. SQL/TS tidak berubah (pakai v1_4_3 / v1_4_5). Admin v1_4_6.

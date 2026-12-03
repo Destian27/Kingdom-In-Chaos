@@ -1,3 +1,5 @@
+// v1.4.5: surat perintah { set_level: N } (Edit Level Pemain dari admin) ikut diklaim otomatis seperti clear_gear; APK 1.4.5 yang menjalankannya. Tanpa perubahan SQL.
+// v1.4.4: aksi wb_public (Bos Dunia baca-saja TANPA login: bos pilihan admin tampil walau belum masuk). v1.4.3: SALDO MENGIKUTI GAME. sync_native_wallet kini menerima event_eyes + seq (nomor urut pengamatan); laporan basi dibuang server sehingga saldo tidak "kembali" ke angka lama. Wajib jalankan SQL GABUNGAN v1_4_3 lebih dulu.
 // v1.4.1: report_mail_delivery kini menyiarkan resource "mail_delivery" ke admin (Riwayat Surat berubah otomatis). Tanpa perubahan SQL.
 // v1.3.9: aksi BARU report_mail_delivery (APK melaporkan nasib item surat di panel Pesan game; dibaca admin di Riwayat Surat). Tanpa perubahan SQL.
 // v1.3.8: tidak ada perubahan logika. Surat berisi item peralatan tetap diklaim server otomatis (atomik, sekali); APK 1.3.8 menaruh item di panel Pesan game dan pemain menekan Klaim sendiri (tidak langsung ke tas).
@@ -584,17 +586,22 @@ async function syncNativeWallet(identity: Identity, body: Record<string, unknown
   const crystals = integer("crystals");
   const goblinCoins = integer("goblin_coins");
   const meat = integer("meat", 24);
+  // v1.4.3: Mata Event (opsional untuk APK lama) + nomor urut pengamatan (server membuang laporan yang lebih tua).
+  const eyes = body.event_eyes === undefined || body.event_eyes === null ? null : integer("event_eyes");
+  const seqRaw = Number(body.seq);
+  const seq = Number.isSafeInteger(seqRaw) && seqRaw > 0 ? seqRaw : null;
 
   const rpc = await service.rpc("game_google_sync_wallet", {
     p_google_sub: identity.sub, p_coins: coins, p_crystals: crystals, p_goblin: goblinCoins, p_meat: meat,
+    p_eyes: eyes, p_seq: seq,
   });
   if (rpc.error) {
     if (/does not exist|Could not find the function|schema cache/i.test(rpc.error.message)) {
-      throw new Error("SQL v1.1.3 belum dijalankan di Supabase (fungsi game_google_sync_wallet tidak ada).");
+      throw new Error("SQL v1.4.3 belum dijalankan di Supabase (fungsi game_google_sync_wallet tidak ada).");
     }
     throw Object.assign(new Error(rpc.error.message), { status: /belum terdaftar/i.test(rpc.error.message) ? 403 : 400 });
   }
-  const r = rpc.data as { player_uuid: string; changed: boolean; notify: boolean; last_seen_at: string; wallet: Record<string, unknown> };
+  const r = rpc.data as { player_uuid: string; changed: boolean; notify: boolean; last_seen_at: string; wallet: Record<string, unknown>; stale?: boolean };
   let broadcast = false;
   if (r.notify) {
     broadcast = await broadcastToAdmin("google_player_changed", {
@@ -602,7 +609,7 @@ async function syncNativeWallet(identity: Identity, body: Record<string, unknown
       changed: r.changed, updated_at: r.last_seen_at,
     });
   }
-  return { native_wallet: r.wallet, authoritative: false, changed: r.changed, notify: r.notify, broadcast };
+  return { native_wallet: r.wallet, authoritative: false, changed: r.changed, notify: r.notify, stale: r.stale === true, broadcast };
 }
 
 // v17.14.20: hadiah admin masuk otomatis. Layar Surat dihapus di v17.14.19, jadi server sendiri mengklaim
@@ -628,7 +635,8 @@ async function pullRewards(identity: Identity) {
     const reward = isObject(mail.reward_config) ? mail.reward_config : {};
     // v1.1.2: surat berisi item peralatan (gear) juga harus diklaim, bukan hanya yang bernilai angka > 0.
     const hasGear = (Array.isArray((reward as Record<string, unknown>).gear) && ((reward as Record<string, unknown>).gear as unknown[]).length > 0)
-      || Number((reward as Record<string, unknown>).clear_gear) === 1; // v1.3.2: perintah hapus perlengkapan juga diklaim otomatis
+      || Number((reward as Record<string, unknown>).clear_gear) === 1 // v1.3.2: perintah hapus perlengkapan juga diklaim otomatis
+      || Number((reward as Record<string, unknown>).set_level) >= 1; // v1.4.5: perintah ubah level hero juga diklaim otomatis
     if (!hasGear && !Object.entries(reward).some(([k, v]) => k !== "gear" && Number(v) > 0)) continue; // surat tanpa hadiah: tidak perlu klaim
     // v1.2.6: surat tanpa item peralatan tetap manual (tombol Klaim) selama AUTO_CLAIM_MAIL=false.
     if (!hasGear && !AUTO_CLAIM_MAIL) continue;
@@ -1294,6 +1302,22 @@ Deno.serve(async (request: Request) => {
     // v1.0.9: Kode Hadiah boleh dipakai TANPA login.
     if (action === "redeem_code_guest") {
       return json({ ok: true, data: await redeemCodeGuest(body) });
+    }
+
+    // v1.4.4: Bos Dunia BACA-SAJA tanpa login. Layar Tantangan Bos kini menampilkan bos yang dipilih admin walau pemain belum masuk
+    // (dulu tanpa login selalu "Alchemist"). Hanya info/waktu/keadaan; tidak mengubah apa pun, tidak butuh akun.
+    if (action === "wb_public") {
+      const sub = String(body.wb ?? "");
+      const nobody = { p_player: "00000000-0000-0000-0000-000000000000" };
+      const view = async () => await wbCall("game_wb_view", nobody);
+      let data: unknown;
+      if (sub === "wb_info") data = wbInfoJson(await view());
+      else if (sub === "wb_time") data = wbTimeJson(await view());
+      else if (sub === "wb_realtime") data = wbRealtimeJson(await view());
+      else if (sub === "wb_rank_info") data = wbRankInfoJson(await view());
+      else if (sub === "wb_state") data = wbStateJson(await view());
+      else return fail("Aksi Bos Dunia publik tidak dikenal.", 404);
+      return json({ ok: true, data });
     }
 
     const identity = await verifySession(request);

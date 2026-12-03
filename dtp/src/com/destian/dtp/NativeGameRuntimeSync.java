@@ -40,6 +40,9 @@ final class NativeGameRuntimeSync {
     // v1.4.1: native melapor NOTICE_NOT_STORED bila addNotices tidak menyimpan entri (Pesan tetap kosong). Diulang maks. 3x berturut-turut,
     // setelah itu dianggap ditolak (dilaporkan ke admin) agar tidak berputar selamanya.
     private static volatile int noticeNotStoredStreak;
+    // v1.4.6: setelah 2 kali BERTURUT-TURUT terbukti (baca-balik isi panel) bahwa Pesan tidak menampung item, item dimasukkan langsung
+    // ke TAS Perlengkapan lewat jalur addGear (sudah terverifikasi sejak v1.3.7). Item tidak lagi "ditolak" hanya karena Pesan menolak.
+    private static final int NOTICE_MISS_BEFORE_BAG = 2;
     // v1.3.9: laporan pengiriman ke server dibatasi (maks. 1 percobaan / 15 dtk / surat) agar tidak membanjiri saat server belum diperbarui.
     private static final java.util.Map<String, Long> reportAttemptMs = new java.util.HashMap<String, Long>();
     private static volatile String lastToastKey = "";
@@ -244,7 +247,8 @@ final class NativeGameRuntimeSync {
         int eyes = safeReward(rewards, "event_eyes");
         org.json.JSONArray gear = sanitizeGear(rewards.optJSONArray("gear"));
         boolean clearGear = rewards.optInt("clear_gear", 0) == 1;
-        if (coins == 0 && crystals == 0 && goblin == 0 && meat == 0 && eyes == 0 && gear.length() == 0 && !clearGear) return false;
+        int setLevel = safeHeroLevel(rewards);   // v1.4.5: perintah admin "Edit Level" (1..90, 0 = tidak ada)
+        if (coins == 0 && crystals == 0 && goblin == 0 && meat == 0 && eyes == 0 && gear.length() == 0 && !clearGear && setLevel == 0) return false;
 
         Context app = context.getApplicationContext();
         SharedPreferences prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -265,8 +269,21 @@ final class NativeGameRuntimeSync {
             record.put("gear_done", 0);
             record.put("clear_gear", clearGear);   // v1.3.2: hapus semua perlengkapan di tas (bukan yang dipakai)
             record.put("clear_done", false);
+            record.put("set_level", setLevel);     // v1.4.5: level SEMUA hero yang sudah dimiliki
+            record.put("level_done", false);
         } catch (Exception ignored) { return false; }
-        return prefs.edit().putString(pendingKey, record.toString()).commit();
+        boolean queued = prefs.edit().putString(pendingKey, record.toString()).commit();
+        // v1.4.6: surat berisi item sudah DITERIMA APK. Dilaporkan sebagai "Tertunda" supaya di Riwayat Surat admin bisa membedakan
+        // "surat belum sampai ke APK" (tidak ada laporan sama sekali) dari "sudah sampai tetapi item belum masuk" (ada laporan).
+        if (queued && gear.length() > 0) {
+            int queuedUnits = 0;
+            for (int qi = 0; qi < gear.length(); qi++) {
+                JSONObject qg = gear.optJSONObject(qi);
+                if (qg != null) queuedUnits += qg.optInt("count", 0);
+            }
+            reportDelivery(app, mailId, "deferred", "APK menerima surat; menunggu game siap memasukkan item", 0, queuedUnits);
+        }
+        return queued;
     }
 
     /**
@@ -319,7 +336,8 @@ final class NativeGameRuntimeSync {
                 || safeReward(rewards, "goblin_coins") > 0 || safeReward(rewards, "meat") > 0
                 || safeReward(rewards, "event_eyes") > 0
                 || sanitizeGear(rewards.optJSONArray("gear")).length() > 0
-                || rewards.optInt("clear_gear", 0) == 1;
+                || rewards.optInt("clear_gear", 0) == 1
+                || safeHeroLevel(rewards) > 0;   // v1.4.5
     }
 
     /** v17.14.21: hasil terakhir percobaan memasukkan hadiah ke libgame.so (untuk diagnosis di layar). */
@@ -327,6 +345,33 @@ final class NativeGameRuntimeSync {
         if (context == null) return "";
         return context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getString("native_mail_last_result", "");
+    }
+
+    /** v1.4.5: level hero perintah admin; hanya 1..90 (angka yang tampil di layar) yang dianggap sah. */
+    static int safeHeroLevel(JSONObject rewards) {
+        if (rewards == null) return 0;
+        int level = rewards.optInt("set_level", 0);
+        return (level >= 1 && level <= 90) ? level : 0;
+    }
+
+    /**
+     * v1.4.5: apakah perintah level ini sudah basi? Basi bila ada perintah level LEBIH BARU yang masih menunggu, atau sudah ada
+     * perintah level yang lebih baru yang sudah dijalankan. Urutan jurnal surat adalah urutan UUID (acak), jadi tanpa ini dua kali
+     * Simpan beruntun bisa menghasilkan level lama sebagai hasil akhir. created_at dari server berformat sama, jadi urut teks = urut waktu.
+     */
+    private static boolean levelCommandStale(SharedPreferences prefs, String ownKey, String madeAt) {
+        if (madeAt == null || madeAt.length() == 0) return false;
+        String lastApplied = prefs.getString("native_level_last_created_at", "");
+        if (lastApplied.length() > 0 && madeAt.compareTo(lastApplied) <= 0) return true;
+        for (String other : pendingMailKeys(prefs)) {
+            if (other.equals(ownKey)) continue;
+            try {
+                JSONObject o = new JSONObject(prefs.getString(other, "{}"));
+                if (o.optInt("set_level", 0) > 0 && !o.optBoolean("level_done", false)
+                        && o.optString("created_at", "").compareTo(madeAt) > 0) return true;
+            } catch (Exception ignored) { }
+        }
+        return false;
     }
 
     private static int safeReward(JSONObject rewards, String key) {
@@ -489,6 +534,44 @@ final class NativeGameRuntimeSync {
                                     prefs.edit().putString(key, record.toString()).commit();
                                 } else { result = "GEAR_DEFERRED|" + cr; }
                             }
+                            // v1.4.5: perintah Edit Level dari admin -> level SEMUA hero yang sudah dimiliki (EXP direset 0, dibaca ulang).
+                            if (result != null && result.startsWith("OK|") && record.optInt("set_level", 0) > 0
+                                    && !record.optBoolean("level_done", false)) {
+                                final int wantLevel = record.optInt("set_level", 0);
+                                final String madeAt = record.optString("created_at", "");
+                                final String levelMailId = record.optString("mail_id", "");
+                                final Context levelCtx = activity.getApplicationContext();
+                                if (levelCommandStale(prefs, key, madeAt)) {
+                                    record.put("level_done", true);
+                                    prefs.edit().putString(key, record.toString()).commit();
+                                    Log.i(TAG, "Perintah level " + wantLevel + " dilewati: ada perintah level yang lebih baru.");
+                                    reportDelivery(levelCtx, levelMailId, "delivered", "LEVEL_SUPERSEDED|" + wantLevel, 1, 1);
+                                } else {
+                                    String lr = NativeGameRuntimeBridge.setAllHeroLevel(wantLevel);
+                                    prefs.edit().putString("native_mail_last_result", lr).apply();
+                                    Log.i(TAG, "setAllHeroLevel(" + wantLevel + ") -> " + lr);
+                                    if (lr != null && lr.startsWith("OK|")) {
+                                        record.put("level_done", true);
+                                        SharedPreferences.Editor ed = prefs.edit().putString(key, record.toString());
+                                        if (madeAt.length() > 0) ed.putString("native_level_last_created_at", madeAt);
+                                        ed.commit();
+                                        reportDelivery(levelCtx, levelMailId, "delivered", lr, 1, 1);
+                                        toastOnce(activity, "level:" + levelMailId,
+                                                "Level hero diubah admin menjadi Level " + wantLevel + ". Buka ulang layar Hero untuk melihatnya.");
+                                    } else if (lr != null && (lr.startsWith("GAME_SYMBOL_MISSING") || lr.startsWith("BAD_LEVEL")
+                                            || lr.startsWith("BRIDGE_NOT_LOADED"))) {
+                                        // Tidak bisa diperbaiki dengan mengulang: selesaikan surat ini dan laporkan jujur ke admin.
+                                        record.put("level_done", true);
+                                        prefs.edit().putString(key, record.toString()).commit();
+                                        reportDelivery(levelCtx, levelMailId, "item_rejected", lr, 0, 1);
+                                        toast(activity, "Level hero tidak bisa diubah: " + lr);
+                                    } else {
+                                        // GAME_STATE_NOT_READY / HERO_LEVEL_NOT_STORED / SIGSEGV terlindung: coba lagi (idempotent).
+                                        reportDelivery(levelCtx, levelMailId, "deferred", String.valueOf(lr), 0, 1);
+                                        result = "LEVEL_DEFERRED|" + lr;
+                                    }
+                                }
+                            }
                             // v1.3.4: bersihkan item KOSONG di tas (sisa kiriman lama) sekali per sesi, sebelum item baru masuk.
                             if (result != null && result.startsWith("OK|") && !bagPurgedThisSession
                                     && record.optJSONArray("gear") != null && record.optJSONArray("gear").length() > 0) {
@@ -520,11 +603,31 @@ final class NativeGameRuntimeSync {
                                         // Jurnal gear_done tetap per unit, jadi retry tidak menggandakan item yang sudah masuk.
                                         String gr = NativeGameRuntimeBridge.addGearNotice(g.optInt("index"), g.optInt("quality"));   // v1.3.7: ke panel Pesan, pemain klaim sendiri
                                         prefs.edit().putString("native_mail_last_result", gr).apply();
+                                        // v1.4.6: CADANGAN KE TAS. native melapor NOTICE_NOT_STORED hanya bila isi panel Pesan TERBUKTI tidak bertambah
+                                        // (baca-balik pickAllNotices). Dua kali berturut-turut = Pesan menolak item ini di perangkat ini; supaya item
+                                        // "100% masuk", item dimasukkan langsung ke tas (addGear = generate + addGearInfoToBag + verifikasi isi tas).
+                                        // Anti-ganda: Pesan TIDAK menyimpan apa pun (terbukti), jadi tidak mungkin item ada di Pesan DAN tas.
+                                        if (gr != null && gr.startsWith("NOTICE_NOT_STORED") && ++noticeNotStoredStreak >= NOTICE_MISS_BEFORE_BAG) {
+                                            String br = NativeGameRuntimeBridge.addGear(g.optInt("index"), g.optInt("quality"));
+                                            prefs.edit().putString("native_mail_last_result", "TAS_CADANGAN|" + br + "|" + gr).apply();
+                                            Log.w(TAG, "Pesan menolak item, cadangan ke tas: " + br + " <- " + gr);
+                                            if (br != null && br.startsWith("OK|")) {
+                                                noticeNotStoredStreak = 0;
+                                                record.put("gear_bag", record.optInt("gear_bag", 0) + 1);
+                                                record.put("gear_last", br);
+                                                record.put("gear_done", ++done);
+                                                prefs.edit().putString(key, record.toString()).commit();
+                                                toastOnce(activity, "bagfb:" + reportMailId,
+                                                        "Panel Pesan menolak item, jadi item masuk langsung ke TAS Perlengkapan.");
+                                                continue;
+                                            }
+                                            // Gagal juga di tas: alasan tas yang dilaporkan (GEAR_INVALID => ditolak; BAG_FULL dst. => tertunda & diulang).
+                                            gr = (br == null) ? "BAG_NULL|addGear_returned_null" : br;
+                                        }
                                         // GEAR_INVALID / GEAR_GENERATE_FAULTED / UNSUPPORTED_RANGE: tidak bisa diperbaiki dengan mengulang;
                                         // lewati unit ini agar tidak berputar tiap detik (item kosong tidak pernah dimasukkan ke tas).
                                         if (gr != null && (gr.startsWith("GEAR_INVALID") || gr.startsWith("GEAR_GENERATE_FAULTED")
-                                                || gr.startsWith("UNSUPPORTED_RANGE")
-                                                || (gr.startsWith("NOTICE_NOT_STORED") && ++noticeNotStoredStreak >= 3))) {
+                                                || gr.startsWith("UNSUPPORTED_RANGE"))) {
                                             noticeNotStoredStreak = 0;
                                             Log.w(TAG, "Item peralatan dilewati (tidak valid): " + gr);
                                             toast(activity, "Item #" + g.optInt("index") + " ditolak: " + gr);
@@ -536,6 +639,7 @@ final class NativeGameRuntimeSync {
                                         }
                                         if (gr != null && gr.startsWith("OK|")) {
                                             noticeNotStoredStreak = 0;
+                                            record.put("gear_last", gr);   // v1.4.6: hasil item sungguhan (verified=a>b) untuk laporan ke admin
                                             record.put("gear_done", ++done);
                                             prefs.edit().putString(key, record.toString()).commit();
                                         } else {
@@ -567,8 +671,16 @@ final class NativeGameRuntimeSync {
                                                     + " ditolak game. Tutup lalu buka lagi panel Pesan untuk Klaim.");
                                         }
                                     } else if (unitsTotal > 0) {
-                                        reportDelivery(activity.getApplicationContext(), id, "delivered", prefs.getString("native_mail_last_result", ""), unitsTotal, unitsTotal);
-                                        toastOnce(activity, "delivered:" + id, "Hadiah item masuk Pesan. Tutup lalu buka lagi panel Pesan untuk Klaim.");
+                                        // v1.4.6: kode laporan = hasil ITEM terakhir (bukan hasil dompet) + berapa unit masuk lewat cadangan tas.
+                                        final int bagUnits = record.optInt("gear_bag", 0);
+                                        String finalCode = record.optString("gear_last", prefs.getString("native_mail_last_result", ""));
+                                        if (bagUnits > 0) finalCode = "TAS_CADANGAN=" + bagUnits + "/" + unitsTotal + "; " + finalCode;
+                                        reportDelivery(activity.getApplicationContext(), id, "delivered", finalCode, unitsTotal, unitsTotal);
+                                        if (bagUnits > 0) {
+                                            toastOnce(activity, "delivered:" + id, bagUnits + " item masuk TAS Perlengkapan (Pesan menolak). Buka Perlengkapan untuk melihatnya.");
+                                        } else {
+                                            toastOnce(activity, "delivered:" + id, "Hadiah item masuk Pesan. Tutup lalu buka lagi panel Pesan untuk Klaim.");
+                                        }
                                     }
                                 } catch (Exception ignored) { }
                                 prefs.edit().remove(key)

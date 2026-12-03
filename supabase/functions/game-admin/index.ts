@@ -1,3 +1,5 @@
+// v1.4.5: EDIT LEVEL PEMAIN. Aksi baru set_player_level (player_uuid atau player_id, level 1-90, alasan) mengirim surat perintah { set_level: N } yang diklaim otomatis lalu dijalankan APK 1.4.5: level SEMUA hero yang sudah dimiliki pemain diubah, statistik (HP/Damage/Armor) ikut naik. Tanpa perubahan SQL (pakai SQL GABUNGAN v1_4_3).
+// v1.4.3: daftar pemain memuat event_eyes dari saldo native (Mata Event ikut game). Wajib SQL GABUNGAN v1_4_3.
 // v1.4.1: tidak ada perubahan logika (selaras dengan google-player v1.4.1, admin v1.4.1, APK 1.4.1).
 // v1.3.8: tidak ada perubahan logika (admin tetap mengirim item lewat Surat; APK 1.3.8 menaruhnya di panel Pesan untuk diklaim pemain).
 // v1.3.1: Simpan Hero + GANTI BOS LANGSUNG. save_world_boss_settings menerima settings.swap_boss (beholder/centaur/alchemist): setelah statistik tersimpan dan diterapkan, pertarungan berjalan ditutup (bos lama langsung mati) dan bos itu dibuka dengan statistik baru + HP penuh, dalam satu panggilan. Balasan memuat swapped_match. Wajib jalankan SQL GABUNGAN v1_3_1.
@@ -427,7 +429,7 @@ async function listGooglePlayers() {
         .select("player_uuid, coins, crystals, goblin_coins, event_eyes, meat, meat_last_regen_at, energy, stamina, player_level, player_xp, updated_at")
         .in("player_uuid", ids)),
       requireData<any[]>(service.from("game_google_player_native_wallets")
-        .select("player_uuid, coins, crystals, goblin_coins, meat, client_observed_at, server_received_at")
+        .select("player_uuid, coins, crystals, goblin_coins, event_eyes, meat, client_observed_at, server_received_at")
         .in("player_uuid", ids)),
     ]);
     for (const wallet of wallets) walletMap.set(wallet.player_uuid, wallet);
@@ -463,6 +465,9 @@ function validateGear(raw: unknown): Array<{ index: number; quality: number; cou
   return [...merged.values()];
 }
 
+// v1.4.5: level hero tertinggi yang bisa ditampilkan game (hero_max_level 89 tersimpan, tampil = tersimpan + 1).
+const HERO_LEVEL_MAX = 90;
+
 function validateRewardConfig(raw: unknown, allowGear = false) {
   if (!isObject(raw)) throw new Error("Reward harus berupa objek JSON.");
   const allowed = new Set(["coins", "crystals", "goblin_coins", "event_eyes", "meat"]);
@@ -473,6 +478,14 @@ function validateRewardConfig(raw: unknown, allowGear = false) {
       // v1.3.2: perintah hapus semua perlengkapan di tas pemain (yang sedang dipakai hero tidak ikut terhapus).
       if (!allowGear) throw new Error("Perintah hapus perlengkapan hanya bisa dikirim lewat Surat.");
       if (Number(value) === 1 || value === true) { reward.clear_gear = 1; positive = true; }
+      continue;
+    }
+    if (key === "set_level") {
+      // v1.4.5: perintah ubah level SEMUA hero pemain (angka yang tampil di layar game: 1-90). Hanya lewat Surat.
+      if (!allowGear) throw new Error("Perintah ubah level hanya bisa dikirim lewat Surat.");
+      const lv = Number(value);
+      if (!Number.isInteger(lv) || lv < 1 || lv > HERO_LEVEL_MAX) throw new Error(`Level hero harus bilangan bulat 1-${HERO_LEVEL_MAX}.`);
+      reward.set_level = lv; positive = true;
       continue;
     }
     if (key === "gear") {
@@ -693,6 +706,21 @@ async function clearPlayerGear(adminId: string, adminName: string, body: Record<
     subject: "Pembersihan perlengkapan",
     message: "Admin membersihkan perlengkapan di tas Anda. Perlengkapan yang sedang dipakai tidak terhapus.",
     reward_config: { clear_gear: 1 }, reason,
+  });
+}
+
+// v1.4.5: Edit Level Pemain. Dikirim sebagai surat khusus { set_level: N } yang diklaim otomatis (pull_rewards) lalu dijalankan APK
+// saat game pemain online: level SEMUA hero yang sudah dimiliki = N, EXP di level itu direset 0. Statistik hero (HP/Damage/Armor)
+// dihitung game dari level, jadi ikut naik. Pemain melihatnya setelah membuka ulang layar Hero.
+async function setPlayerLevel(adminId: string, adminName: string, body: Record<string, unknown>) {
+  const level = Number(body.level);
+  if (!Number.isInteger(level) || level < 1 || level > HERO_LEVEL_MAX) throw new Error(`Level hero harus bilangan bulat 1-${HERO_LEVEL_MAX}.`);
+  const reason = cleanText(body.reason, 4, 500, "Alasan ubah level");
+  return await sendPlayerMail(adminId, adminName, {
+    player_uuid: body.player_uuid, player_id: body.player_id,
+    subject: "Level hero diubah admin",
+    message: `Admin mengubah level semua hero Anda menjadi Level ${level}. Buka ulang layar Hero untuk melihat hasilnya.`,
+    reward_config: { set_level: level }, reason,
   });
 }
 
@@ -1070,6 +1098,7 @@ Deno.serve(async (request: Request) => {
     else if (action === "list_google_activity") result = await listGoogleActivity();
     else if (action === "send_player_mail") result = await sendPlayerMail(user.id, actorLabel(user), body);
     else if (action === "clear_player_gear") result = await clearPlayerGear(user.id, actorLabel(user), body);
+    else if (action === "set_player_level") result = await setPlayerLevel(user.id, actorLabel(user), body);
     else if (action === "delete_google_player") result = await deleteGooglePlayer(user.id, actorLabel(user), body);
     else if (action === "create_reward_code") result = await createRewardCode(user.id, body);
     else if (action === "set_reward_code_enabled") result = await setRewardCodeEnabled(user.id, body);

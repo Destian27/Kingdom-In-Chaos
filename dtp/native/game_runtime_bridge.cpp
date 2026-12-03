@@ -1468,6 +1468,10 @@ using GetIntFromGearFn = int (*)(void* userDataManager, const void* gearInfo);
 // v1.4.1: UserDataManager::getGearInfoFromInt(int) mengembalikan GearInfo (96 byte) lewat penunjuk keluaran (ABI ARM: r0=hasil, r1=this, r2=int).
 using GetGearFromIntFn = void (*)(void* outGearInfo, void* userDataManager, int value);
 using IsNoticesEmptyFn = bool (*)(void* self);
+// v1.4.6: pembaca ISI panel Pesan. Persis fungsi yang dipakai UINoticesLayer::initNotices (pickAllNotices(vec, 100)).
+// void/bool tidak berpengaruh di ARM (hasil di r0 diabaikan). _ZdlPv = operator delete(void*) yang diekspor libgame.so.
+using PickAllNoticesFn = void (*)(void* self, void* vecOut, int limit);
+using OperatorDeleteFn = void (*)(void*);
 struct GearNoticeJob {
     GenerateGearFn generate;
     GetIntFromGearFn toInt;
@@ -1489,7 +1493,81 @@ struct GearNoticeJob {
     int roundTripBad;           // 1 = decode(int) != item asal (bit-field tidak muat) -> addNotices akan menolak
     int emptyBefore;            // -1 tak terbaca, 0/1
     int emptyAfter;             // -1 tak terbaca, 0/1
+    // v1.4.6: baca-balik ISI panel Pesan (bukan sekadar 'kosong/tidak'). -1 = tidak terbaca.
+    PickAllNoticesFn pick;
+    OperatorDeleteFn del;
+    int scanBeforeTotal;        // jumlah entri panel sebelum addNotices
+    int scanBeforeMatch;        // dari itu, berapa yang sama persis dengan item ini (tipe 4, jenis 6, nilai = int item)
+    int scanAfterTotal;
+    int scanAfterMatch;
 };
+// ---------------------------------------------------------------------------------------------
+// v1.4.6: BACA-BALIK ISI PANEL PESAN.
+// Alasan (bug "bunyi ada, panel Pesan kosong"): sampai v1.4.5 keberhasilan hanya dinilai dari NoticesManager::isNoticesEmpty()
+// yang hanya menjawab "adakah entri APA PUN". Jawaban itu tidak membuktikan bahwa entri ITEM ini tersimpan.
+// Di sini kita memanggil pickAllNotices(vec, 100) - fungsi yang SAMA dengan yang dipakai UINoticesLayer::initNotices untuk
+// menggambar panel - lalu menghitung entri yang cocok persis (tipe 4, jenis hadiah 6, nilai = int item). Bila sebelum/sesudah
+// tidak bertambah, panel PASTI tetap tidak menampilkannya.
+// Tata letak NoticesInfo di ARM 32-bit = 28 byte: +0 seq, +4 tipe, +8 a, +12 b, +16 vector<int>.begin (dibebaskan seperti
+// isNoticesEmpty bawaan game: delete vector dalam, lalu delete buffer luar).
+// Dibaca dengan memcpy pada offset tetap (bukan sizeof(struct)) supaya hasil sama di tes host x86-64.
+// ---------------------------------------------------------------------------------------------
+constexpr int kNoticeStride = 28;
+constexpr int kNoticeReadLimit = 100;   // sama dengan angka yang dipakai initNotices
+struct NoticeScanJob {
+    PickAllNoticesFn pick;
+    OperatorDeleteFn del;
+    void* mgr;
+    int wantType, wantA, wantB;
+    int total;      // -1 = tidak terbaca
+    int matches;
+};
+void noticeScanBody(void* arg) {
+    NoticeScanJob* j = static_cast<NoticeScanJob*>(arg);
+    RawVec vec;
+    memset(&vec, 0, sizeof(vec));
+    j->pick(j->mgr, &vec, kNoticeReadLimit);
+    unsigned char* begin = static_cast<unsigned char*>(vec.begin);
+    unsigned char* end = static_cast<unsigned char*>(vec.end);
+    long bytes = static_cast<long>(end - begin);
+    if (begin == nullptr || bytes == 0) { j->total = 0; j->matches = 0; return; }
+    if (bytes < 0 || bytes % kNoticeStride != 0 || bytes > static_cast<long>(kNoticeStride) * 1000) {
+        j->total = -1; j->matches = 0;   // tata letak tidak sesuai dugaan: JANGAN dipercaya
+        return;
+    }
+    int n = static_cast<int>(bytes / kNoticeStride);
+    int matches = 0;
+    for (int i = 0; i < n; i++) {
+        const unsigned char* p = begin + static_cast<long>(i) * kNoticeStride;
+        int type = 0, a = 0, b = 0;
+        memcpy(&type, p + 4, 4); memcpy(&a, p + 8, 4); memcpy(&b, p + 12, 4);
+        if (type == j->wantType && a == j->wantA && b == j->wantB) matches++;
+    }
+    j->total = n;
+    j->matches = matches;
+    if (j->del) {
+        for (int i = 0; i < n; i++) {
+            uint32_t inner = 0;
+            memcpy(&inner, begin + static_cast<long>(i) * kNoticeStride + 16, 4);
+            if (inner) j->del(reinterpret_cast<void*>(static_cast<uintptr_t>(inner)));
+        }
+        j->del(begin);
+    }
+}
+// Dipanggil DI DALAM addGearNoticeBody (sudah terlindung). Pemindaian punya runGuarded sendiri (boleh bersarang:
+// runGuarded menyimpan/memulihkan t_guardJump), jadi fault saat membaca tidak menggugurkan penulisan entri.
+void scanNotices(GearNoticeJob* job, int* total, int* matches) {
+    *total = -1; *matches = -1;
+    if (!job->pick || !job->mgr) return;
+    NoticeScanJob s{};
+    s.pick = job->pick; s.del = job->del; s.mgr = job->mgr;
+    s.wantType = 4; s.wantA = 6; s.wantB = job->gearInt;
+    s.total = -1; s.matches = 0;
+    if (!runGuarded(noticeScanBody, &s)) return;
+    if (s.total < 0) return;
+    *total = s.total;
+    *matches = s.matches;
+}
 void addGearNoticeBody(void* arg) {
     GearNoticeJob* job = static_cast<GearNoticeJob*>(arg);
     // v1.3.7: coba isNew=true lalu isNew=false; hanya item yang indeksnya benar, int-nya != 0, dan lolos uji crash
@@ -1524,6 +1602,7 @@ void addGearNoticeBody(void* arg) {
         if (idA != idB || skA != skB) { job->roundTripBad = 1; return; }
     }
     if (job->emptyFn) job->emptyBefore = job->emptyFn(job->mgr) ? 1 : 0;
+    scanNotices(job, &job->scanBeforeTotal, &job->scanBeforeMatch);   // v1.4.6
     NoticeRaw notice;
     notice.seq = 0;
     notice.type = 4;
@@ -1534,6 +1613,7 @@ void addGearNoticeBody(void* arg) {
     notice.vc = nullptr;
     job->addNotice(job->mgr, &notice);
     if (job->emptyFn) job->emptyAfter = job->emptyFn(job->mgr) ? 1 : 0;
+    scanNotices(job, &job->scanAfterTotal, &job->scanAfterMatch);     // v1.4.6
 }
 // v1.3.9: baca-balik DIAGNOSTIK setelah entri ditulis: NoticesManager::isNoticesEmpty() seharusnya false.
 // Tidak mengubah alur (arti nilai ini belum diuji di perangkat); hanya dicantumkan di hasil: empty_after=0/1/-1(tak terbaca).
@@ -1571,6 +1651,10 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative(
     job.fromInt = reinterpret_cast<GetGearFromIntFn>(symbol(game, "_ZN15UserDataManager18getGearInfoFromIntEi"));   // v1.4.1 (null = lewati uji bolak-balik)
     job.emptyFn = reinterpret_cast<IsNoticesEmptyFn>(symbol(game, "_ZN14NoticesManager14isNoticesEmptyEv"));       // v1.4.1 (null = lewati uji tersimpan)
     job.roundTripBad = 0; job.emptyBefore = -1; job.emptyAfter = -1;
+    // v1.4.6: pembaca isi panel Pesan (null = pemindaian dilewati, kembali ke uji isNoticesEmpty seperti v1.4.5)
+    job.pick = reinterpret_cast<PickAllNoticesFn>(symbol(game, "_ZN14NoticesManager14pickAllNoticesERSt6vectorI11NoticesInfoSaIS1_EEi"));
+    job.del = reinterpret_cast<OperatorDeleteFn>(symbol(game, "_ZdlPv"));
+    job.scanBeforeTotal = job.scanBeforeMatch = job.scanAfterTotal = job.scanAfterMatch = -1;
     loadGearProbe(game, &job.probe);
     ensureGearShield(game);
     const bool probeUnavailable = !gearProbeReliable() && g_shieldTried >= 6;
@@ -1586,7 +1670,30 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative(
     if (job.roundTripBad) return result(env, "GEAR_INVALID|int_roundtrip_mismatch");
     // v1.4.1: Pesan kosong sebelum DAN sesudah addNotices = tidak ada yang tersimpan. Jangan dilaporkan sebagai masuk; Java mengulang
     // (kode bukan OK/GEAR_INVALID => dianggap tertunda) dan admin melihat alasannya di Riwayat Surat.
-    if (job.emptyBefore == 1 && job.emptyAfter == 1) return result(env, "NOTICE_NOT_STORED|add_notices_rejected");
+    // v1.4.6: KEPUTUSAN BERDASAR ISI PANEL. Pemindaian dianggap sah bila kedua pembacaan berhasil dan panel belum penuh batas baca
+    // (100 entri; di atas itu entri baru bisa tak terlihat sehingga "tidak bertambah" belum tentu berarti ditolak).
+    // Skill diambil dari GearInfo +8 (itulah yang divalidasi addNotices lewat GearSkillData) untuk diagnosis di Riwayat Surat.
+    {
+        int skill = -1; memcpy(&skill, job.info + 8, sizeof(skill));
+        const bool scanOk = job.scanBeforeTotal >= 0 && job.scanAfterTotal >= 0 && job.scanBeforeTotal < kNoticeReadLimit
+                            && job.scanBeforeMatch >= 0 && job.scanAfterMatch >= 0;
+        if (scanOk) {
+            char text[224];
+            if (job.scanAfterMatch > job.scanBeforeMatch) {
+                snprintf(text, sizeof(text), "OK|notice_gear=%d;q=%d;skill=%d;int=%d;verified=%d>%d;total=%d>%d",
+                         index, quality, skill, job.gearInt, job.scanBeforeMatch, job.scanAfterMatch,
+                         job.scanBeforeTotal, job.scanAfterTotal);
+                return result(env, text);
+            }
+            // Terbukti: panel TIDAK menampung entri ini. Java mengulang lalu memasukkan item ke TAS sebagai cadangan.
+            snprintf(text, sizeof(text), "NOTICE_NOT_STORED|add_notices_rejected;idx=%d;q=%d;skill=%d;int=%d;total=%d>%d;same=%d>%d",
+                     index, quality, skill, job.gearInt, job.scanBeforeTotal, job.scanAfterTotal,
+                     job.scanBeforeMatch, job.scanAfterMatch);
+            return result(env, text);
+        }
+    }
+    // Pemindaian tidak tersedia / tidak sah: pakai uji lama v1.4.1 (kosong sebelum DAN sesudah = tidak tersimpan).
+    if (job.emptyBefore == 1 && job.emptyAfter == 1) return result(env, "NOTICE_NOT_STORED|add_notices_rejected;scan=unavailable");
     int emptyAfter = -1;
     IsNoticesEmptyFn isEmptyFn = reinterpret_cast<IsNoticesEmptyFn>(symbol(game, "_ZN14NoticesManager14isNoticesEmptyEv"));
     if (isEmptyFn) {
@@ -1594,6 +1701,99 @@ Java_com_destian_dtp_NativeGameRuntimeBridge_addGearNoticeNative(
         if (runGuarded(emptyProbeBody, &pj)) emptyAfter = pj.value;
     }
     char text[128];
-    snprintf(text, sizeof(text), "OK|notice_gear=%d;q=%d;int=%d;empty_after=%d", index, quality, job.gearInt, emptyAfter);
+    snprintf(text, sizeof(text), "OK|notice_gear=%d;q=%d;int=%d;empty_after=%d;verified=unavailable", index, quality, job.gearInt, emptyAfter);
+    return result(env, text);
+}
+
+// ---------------------------------------------------------------------------------------------
+// v1.4.5: LEVEL SEMUA HERO (Admin: Edit Level -> Simpan Sekarang)
+//
+// Temuan dari bongkaran libgame.so (armeabi-v7a), BUKAN tebakan:
+//  * UserDataManager::getHeroInfo/setHeroInfo(UserDataType, heroIndex[, nilai]) menyimpan data hero lewat
+//    dhPrefs::get/setEncryptInt. UserDataType 38 = LEVEL TERSIMPAN, 37 = EXP di level itu
+//    (UserDataManager::increaseHeroExp membaca 37, menaikkan 38 saat EXP >= GameDataManager::getHeroLevelCap(level)).
+//  * Layar Perlengkapan menampilkan level = nilai tersimpan + 1 (UIArmoryLayer::showHeroAttribs: sprintf(.., level + 1)).
+//    Jadi level yang dipilih admin di layar = tersimpan + 1.
+//  * Batas atas: getHeroInfo(38) mengembalikan min(tersimpan, config "hero_max_level" = 89), jadi layar maksimal Level 90.
+//  * GameDataManager::getHeroAttribute menghitung HP/Damage/Armor = dasar + level_tersimpan * pertambahan_per_level
+//    (+ bakat, gear). Statistik karenanya IKUT NAIK otomatis begitu level tersimpan diubah.
+//  * UserDataManager::isHeroUnlock(heroIndex) = uji resmi game apakah hero itu sudah dimiliki pemain.
+// Hanya hero yang SUDAH dimiliki yang diubah; hero terkunci tidak disentuh.
+// Setiap panggilan dibungkus runGuarded (SIGSEGV tidak mematikan game). Hasil dibaca ulang untuk verifikasi.
+// ---------------------------------------------------------------------------------------------
+namespace {
+using IsHeroUnlockFn = bool (*)(void* udm, int heroIndex);
+using SetHeroInfoFn = void (*)(void* udm, int type, int heroIndex, int value);
+using GetHeroInfoFn = int (*)(void* udm, int type, int heroIndex);
+
+constexpr int kHeroInfoExp = 37;
+constexpr int kHeroInfoLevel = 38;
+constexpr int kHeroMaxStoredLevel = 89;   // config hero_max_level (global.xml)
+constexpr int kHeroScanLimit = 32;        // hero.xml berisi 15 hero; pindai lebih lebar agar aman terhadap basis indeks 0/1
+
+struct HeroLevelJob {
+    IsHeroUnlockFn isUnlock;
+    SetHeroInfoFn setInfo;
+    GetHeroInfoFn getInfo;
+    void* udm;
+    int index;
+    int storedLevel;
+    bool unlocked;
+    int readBack;
+};
+
+void heroLevelUnlockBody(void* arg) {
+    HeroLevelJob* job = static_cast<HeroLevelJob*>(arg);
+    job->unlocked = job->isUnlock(job->udm, job->index);
+}
+
+void heroLevelSetBody(void* arg) {
+    HeroLevelJob* job = static_cast<HeroLevelJob*>(arg);
+    job->setInfo(job->udm, kHeroInfoExp, job->index, 0);                   // EXP di level baru mulai dari 0
+    job->setInfo(job->udm, kHeroInfoLevel, job->index, job->storedLevel);  // level tersimpan
+}
+
+void heroLevelReadBody(void* arg) {
+    HeroLevelJob* job = static_cast<HeroLevelJob*>(arg);
+    job->readBack = job->getInfo(job->udm, kHeroInfoLevel, job->index);
+}
+}  // namespace
+
+// Parameter: level seperti yang TAMPIL di layar (1..90). Panggil di thread GL.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_destian_dtp_NativeGameRuntimeBridge_setAllHeroLevelNative(JNIEnv* env, jclass, jint displayLevel) {
+    if (displayLevel < 1 || displayLevel > kHeroMaxStoredLevel + 1) return result(env, "BAD_LEVEL|1-90");
+    void* game = loadGameLibrary();
+    if (!game) return result(env, "GAME_LIBRARY_NOT_LOADED");
+    GetUserDataManager getUdm = reinterpret_cast<GetUserDataManager>(symbol(game, "_ZN15UserDataManager11getInstanceEv"));
+    HeroLevelJob job{};
+    job.isUnlock = reinterpret_cast<IsHeroUnlockFn>(symbol(game, "_ZN15UserDataManager12isHeroUnlockEi"));
+    job.setInfo = reinterpret_cast<SetHeroInfoFn>(symbol(game, "_ZN15UserDataManager11setHeroInfoE12UserDataTypeii"));
+    job.getInfo = reinterpret_cast<GetHeroInfoFn>(symbol(game, "_ZN15UserDataManager11getHeroInfoE12UserDataTypei"));
+    if (!getUdm || !job.isUnlock || !job.setInfo || !job.getInfo) return result(env, "GAME_SYMBOL_MISSING|hero_level_unavailable");
+    job.udm = getUdm();
+    if (!job.udm) return result(env, "GAME_STATE_NOT_READY|udm_null");
+
+    const int storedTarget = displayLevel - 1;
+    int owned = 0, verified = 0, faulted = 0, mismatched = 0;
+    for (int index = 0; index < kHeroScanLimit; index++) {
+        job.index = index;
+        job.unlocked = false;
+        if (!runGuarded(heroLevelUnlockBody, &job)) { faulted++; continue; }
+        if (!job.unlocked) continue;
+        owned++;
+        job.storedLevel = storedTarget;
+        if (!runGuarded(heroLevelSetBody, &job)) { faulted++; continue; }
+        job.readBack = -1;
+        if (!runGuarded(heroLevelReadBody, &job)) { faulted++; continue; }
+        if (job.readBack == storedTarget) verified++; else mismatched++;
+    }
+    if (owned == 0) return result(env, "GAME_STATE_NOT_READY|no_hero_unlocked");   // data game belum dimuat: coba lagi nanti
+    char text[128];
+    if (verified != owned) {
+        snprintf(text, sizeof(text), "HERO_LEVEL_NOT_STORED|heroes=%d;verified=%d;mismatch=%d;faulted=%d", owned, verified, mismatched, faulted);
+        return result(env, text);
+    }
+    snprintf(text, sizeof(text), "OK|heroes=%d;level=%d;verified=%d;faulted=%d", owned, displayLevel, verified, faulted);
     return result(env, text);
 }

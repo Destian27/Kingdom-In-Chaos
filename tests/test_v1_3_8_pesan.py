@@ -9,7 +9,9 @@ S = (R / "dtp/src/com/destian/dtp/NativeGameRuntimeSync.java").read_text(encodin
 
 def test_java_kirim_ke_pesan_bukan_tas():
     assert "NativeGameRuntimeBridge.addGearNotice(g.optInt" in S
-    assert "NativeGameRuntimeBridge.addGear(" not in S
+    # v1.4.6: addGear (tas) hanya sebagai cadangan setelah Pesan TERBUKTI menolak (NOTICE_NOT_STORED), tepat satu pemanggilan.
+    assert S.count("NativeGameRuntimeBridge.addGear(") == 1
+    assert S.index("NativeGameRuntimeBridge.addGearNotice(g.optInt") < S.index("NativeGameRuntimeBridge.addGear(")
 
 
 def test_native_pesan_memakai_uji_crash():
