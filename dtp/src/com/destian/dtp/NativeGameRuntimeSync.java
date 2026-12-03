@@ -612,7 +612,11 @@ final class NativeGameRuntimeSync {
                                         // (baca-balik pickAllNotices). Dua kali berturut-turut = Pesan menolak item ini di perangkat ini; supaya item
                                         // "100% masuk", item dimasukkan langsung ke tas (addGear = generate + addGearInfoToBag + verifikasi isi tas).
                                         // Anti-ganda: Pesan TIDAK menyimpan apa pun (terbukti), jadi tidak mungkin item ada di Pesan DAN tas.
-                                        if (gr != null && gr.startsWith("NOTICE_NOT_STORED") && ++noticeNotStoredStreak >= NOTICE_MISS_BEFORE_BAG) {
+                                        // v1.4.8: int item tidak bisa kembali ke item yang sama (id/skill meluap) = addNotices PASTI membuangnya (deterministik,
+                                        // tidak perlu diulang). Dulu ini langsung "ditolak" padahal jalur TAS (addGear) tidak memakai int dan terbukti jalan.
+                                        // Sekarang langsung cadangan ke tas, tanpa menunggu 2x NOTICE_NOT_STORED.
+                                        final boolean roundTripMiss = gr != null && gr.startsWith("GEAR_INVALID|int_roundtrip_mismatch");
+                                        if (gr != null && ((roundTripMiss) || (gr.startsWith("NOTICE_NOT_STORED") && ++noticeNotStoredStreak >= NOTICE_MISS_BEFORE_BAG))) {
                                             String br = NativeGameRuntimeBridge.addGear(g.optInt("index"), g.optInt("quality"));
                                             prefs.edit().putString("native_mail_last_result", "TAS_CADANGAN|" + br + "|" + gr).apply();
                                             Log.w(TAG, "Pesan menolak item, cadangan ke tas: " + br + " <- " + gr);

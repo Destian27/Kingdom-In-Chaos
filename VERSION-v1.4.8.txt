@@ -1,0 +1,1 @@
+v1.4.8 - Item Universal (#679/#680/#681) tidak lagi "ditolak": GEAR_INVALID|int_roundtrip_mismatch kini langsung dialihkan ke TAS Perlengkapan (addGear, tanpa int). SQL/TS/admin tidak berubah (v1_4_3 / v1_4_5 / admin v1_4_7). APK wajib dibangun ulang: versionName 1.4.8 / versionCode 148.
